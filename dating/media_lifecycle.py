@@ -24,6 +24,7 @@ from .models import (
     Post,
     SelfieVerification,
     User,
+    VirtualGift,
 )
 from .services import media_storage
 
@@ -35,6 +36,7 @@ MEDIA_FIELDS = {
     SelfieVerification: ("selfie_image_url",),
     Post: ("image_urls", "video_url", "video_thumbnail"),
     Message: ("voice_note_url", "image_url", "video_url", "video_thumbnail_url"),
+    VirtualGift: ("icon_url",),
 }
 
 
@@ -127,6 +129,10 @@ def release_media_on_delete(sender, instance, **kwargs):
 def purge_object_of_deleted_upload(sender, instance, **kwargs):
     """Upload rows removed by cascade (e.g. account deletion) take their object along."""
     if instance.purged:
+        return
+    # Gift images belong to the catalog, not to the admin who uploaded them:
+    # removing that admin must not break the gift.
+    if instance.purpose == "gift_icon":
         return
     key = instance.object_key
 

@@ -1,6 +1,7 @@
 from django.db import models
 
 from .bondcoin import WalletTransaction
+from .fields import MediaRefField
 from .users import User
 
 
@@ -12,6 +13,8 @@ class GiftCategory(models.Model):
     description = models.TextField(blank=True, null=True)
     icon_url = models.URLField(blank=True, null=True)
     is_active = models.BooleanField(default=True)
+    # Order of the tabs in the app (Charm, Treasure, Unique)
+    sort_order = models.PositiveSmallIntegerField(default=0)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -20,7 +23,7 @@ class GiftCategory(models.Model):
         return self.display_name
 
     class Meta:
-        ordering = ["name"]
+        ordering = ["sort_order", "name"]
         verbose_name_plural = "Gift Categories"
 
 
@@ -30,13 +33,17 @@ class VirtualGift(models.Model):
     name = models.CharField(
         max_length=100, help_text="e.g., 'Rose Charm', 'Diamond Ring'"
     )
+    # Stable key: seeded gifts are matched by it, and a gift without an
+    # uploaded image falls back to the bundled static/gifts/<slug>.png.
+    slug = models.SlugField(max_length=60, unique=True, null=True, blank=True)
     category = models.ForeignKey(
         GiftCategory, on_delete=models.CASCADE, related_name="gifts"
     )
     description = models.TextField(blank=True, null=True)
 
-    # Visual representation
-    icon_url = models.URLField(help_text="URL to gift icon/image")
+    # Uploaded image (r2:// reference, signed when rendered). Empty means the
+    # bundled image for the slug is used.
+    icon_url = MediaRefField(blank=True, null=True)
 
     # Pricing
     cost_bondcoins = models.PositiveIntegerField(help_text="Cost in Bondcoins")
@@ -44,6 +51,8 @@ class VirtualGift(models.Model):
     # Metadata
     is_popular = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
+    # Position inside its category in the app
+    sort_order = models.PositiveSmallIntegerField(default=0)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -52,7 +61,7 @@ class VirtualGift(models.Model):
         return f"{self.name} ({self.cost_bondcoins} Bondcoins)"
 
     class Meta:
-        ordering = ["category", "cost_bondcoins"]
+        ordering = ["category__sort_order", "sort_order", "cost_bondcoins"]
         indexes = [
             models.Index(fields=["category", "is_active"]),
         ]

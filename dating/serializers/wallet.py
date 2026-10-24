@@ -1,6 +1,11 @@
+from functools import lru_cache
+
+from django.contrib.staticfiles import finders
+from django.templatetags.static import static
 from rest_framework import serializers
 from django.utils.timezone import now
 from django.utils import timezone
+from ..media_refs import validate_refs
 from ..models import Activity, BondcoinPackage, WalletTransaction, Wallet, GiftCategory, VirtualGift, GiftTransaction
 
 
@@ -169,12 +174,108 @@ class GiftCategorySerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_at", "updated_at"]
 
 
+@lru_cache(maxsize=256)
+def _bundled_gift_icon(slug: str) -> str | None:
+    """Static path of the image shipped for a seeded gift, if there is one."""
+    path = f"gifts/{slug}.png"
+    return path if finders.find(path) else None
+
+
+def gift_icon_url(gift, request) -> str | None:
+    """
+    The uploaded image (an r2:// reference the renderer signs), else the image
+    bundled for the gift's slug, else None (the app shows a placeholder).
+    """
+    if gift.icon_url:
+        return gift.icon_url
+    path = _bundled_gift_icon(gift.slug) if gift.slug else None
+    if path is None:
+        return None
+    url = static(path)
+    return request.build_absolute_uri(url) if request else url
+
+
+class GiftCatalogItemSerializer(serializers.ModelSerializer):
+    """One gift as the app's gift sheet shows it."""
+
+    icon_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = VirtualGift
+        fields = ["id", "slug", "name", "icon_url", "cost_bondcoins", "is_popular"]
+        read_only_fields = fields
+
+    def get_icon_url(self, obj) -> str | None:
+        return gift_icon_url(obj, self.context.get("request"))
+
+
+class GiftCatalogCategorySerializer(serializers.ModelSerializer):
+    """A tab of the gift sheet with its active gifts (prefetched as `active_gifts`)."""
+
+    gifts = GiftCatalogItemSerializer(source="active_gifts", many=True, read_only=True)
+
+    class Meta:
+        model = GiftCategory
+        fields = ["id", "name", "display_name", "gifts"]
+        read_only_fields = fields
+
+
+class AdminGiftSerializer(serializers.ModelSerializer):
+    """Catalog editing for the admin app. `icon_url` takes a gift_icon upload ref."""
+
+    category_name = serializers.CharField(source="category.display_name", read_only=True)
+    icon_url = serializers.CharField(allow_blank=True, allow_null=True, required=False)
+    image = serializers.SerializerMethodField()
+    times_sent = serializers.IntegerField(read_only=True, default=0)
+
+    class Meta:
+        model = VirtualGift
+        fields = [
+            "id",
+            "slug",
+            "name",
+            "category",
+            "category_name",
+            "description",
+            "icon_url",
+            "image",
+            "cost_bondcoins",
+            "is_popular",
+            "is_active",
+            "sort_order",
+            "times_sent",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "slug", "category_name", "image", "times_sent", "created_at", "updated_at"]
+
+    def get_image(self, obj) -> str | None:
+        return gift_icon_url(obj, self.context.get("request"))
+
+    def validate_cost_bondcoins(self, value):
+        if value < 1:
+            raise serializers.ValidationError("A gift must cost at least 1 coin.")
+        return value
+
+    def validate_icon_url(self, value):
+        if not value:
+            return None
+        existing = self.instance.icon_url if self.instance else None
+        return validate_refs(
+            value,
+            owner=self.context["request"].user,
+            purposes={"gift_icon"},
+            existing=existing,
+        )
+
+
 class VirtualGiftSerializer(serializers.ModelSerializer):
     """Serializer for virtual gifts"""
 
     category_name = serializers.CharField(
         source="category.display_name", read_only=True
     )
+    icon_url = serializers.SerializerMethodField()
 
     class Meta:
         model = VirtualGift
@@ -192,6 +293,9 @@ class VirtualGiftSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
+
+    def get_icon_url(self, obj) -> str | None:
+        return gift_icon_url(obj, self.context.get("request"))
 
 
 class GiftTransactionSerializer(serializers.ModelSerializer):

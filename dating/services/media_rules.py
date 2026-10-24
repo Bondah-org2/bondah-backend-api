@@ -35,6 +35,9 @@ VIDEO_MAX_BYTES = 50 * MB
 VIDEO_MAX_SECONDS = 60
 VOICE_MAX_BYTES = 10 * MB
 VOICE_MAX_SECONDS = 120
+GIFT_ICON_MAX_BYTES = 2 * MB
+# Gift images are shown on transparent sheets, so no JPEG
+GIFT_ICON_TYPES = {"image/png": "png", "image/webp": "webp"}
 
 
 @dataclass(frozen=True)
@@ -44,10 +47,17 @@ class UploadRule:
     max_bytes: int
     max_seconds: int = 0
     requires_chat: bool = False
+    # Only the principal admin may upload (catalog images)
+    admin_only: bool = False
 
     @property
     def content_types(self):
-        return {"image": IMAGE_TYPES, "video": VIDEO_TYPES, "audio": AUDIO_TYPES}[self.kind]
+        return {
+            "image": IMAGE_TYPES,
+            "video": VIDEO_TYPES,
+            "audio": AUDIO_TYPES,
+            "gift_icon": GIFT_ICON_TYPES,
+        }[self.kind]
 
 
 PURPOSES = {
@@ -66,6 +76,7 @@ PURPOSES = {
     "chat_voice_note": UploadRule(
         "chat", "audio", VOICE_MAX_BYTES, VOICE_MAX_SECONDS, requires_chat=True
     ),
+    "gift_icon": UploadRule("gifts", "gift_icon", GIFT_ICON_MAX_BYTES, admin_only=True),
 }
 
 

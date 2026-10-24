@@ -124,6 +124,12 @@ class MediaUploadCreateView(APIView):
         except media_rules.UploadRejected as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
+        if rule.admin_only and not getattr(request.user, "is_principal_admin", False):
+            return Response(
+                {"detail": "You can't upload files for this purpose."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         chat = None
         if rule.requires_chat:
             chat_id = data.get("chat_id")
