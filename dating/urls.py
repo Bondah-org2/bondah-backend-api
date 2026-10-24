@@ -52,9 +52,10 @@ from .views import (
     UserLogoutView,
     TokenRefreshView,
     ChangeLoginInfoView,
+    ChangePasswordView,
+    ChangeEmailView,
     TwoStepVerifyOTPView,
     TwoStepResendOTPView,
-    SecurityPinSetupView,
     PasswordResetView,
     PasswordResetConfirmView,
     UserProfileViews,
@@ -65,8 +66,6 @@ from .views import (
     LanguageSettingsView,
     DeviceRegistrationView,
     # OAuth Views
-    GoogleOAuthView,
-    AppleOAuthView,
     SocialLoginView,
     OAuthLinkAccountView,
     OAuthUnlinkAccountView,
@@ -237,7 +236,6 @@ from .views import (
     ChatMessagesView,
     SelfieSubmissionView,
     UserSelfieListView,
-    GoogleOAuthCallbackView,
     AdminPendingBondmakerDetailView,
     AdminBondmakerStatsView,
 
@@ -460,10 +458,11 @@ urlpatterns = [
     path("auth/login/", UserLoginView.as_view(), name="user-login"),
     path("auth/logout/", UserLogoutView.as_view(), name="user-logout"),
     path("auth/refresh/", TokenRefreshView.as_view(), name="token-refresh"),
+    path("auth/change-password/", ChangePasswordView.as_view(), name="change-password"),
+    path("auth/change-email/", ChangeEmailView.as_view(), name="change-email"),
     path("auth/change-login-info/", ChangeLoginInfoView.as_view(), name="change-login-info"),
     path("auth/two-step-verification/verify/", TwoStepVerifyOTPView.as_view(), name="two-step-verify"),
     path("auth/two-step-verification/resend/", TwoStepResendOTPView.as_view(), name="two-step-resend"),
-    path("auth/security-pin/setup/", SecurityPinSetupView.as_view(), name="security-pin-setup"),
     path("auth/password-reset/", PasswordResetView.as_view(), name="password-reset"),
     path(
         "auth/password-reset-confirm/",
@@ -475,7 +474,7 @@ urlpatterns = [
         PasswordResetVerifyOTPView.as_view(),
         name="password-reset-verify",
     ),
-    path("auth/password/reset/resend-otp/", PasswordResendOTPView.as_view()),
+    path("auth/password/reset/resend-otp/", PasswordResendOTPView.as_view(), name="password-reset-resend"),
 
 
     path("auth/profile/", UserProfileViews.as_view(), name="user-profile"),
@@ -497,10 +496,7 @@ urlpatterns = [
         DeviceRegistrationView.as_view(),
         name="device-register",
     ),
-    # OAuth Authentication Endpoints
-    path("oauth/google/", GoogleOAuthView.as_view(), name="google-oauth"),
-    path("oauth/google/callback/", GoogleOAuthCallbackView.as_view(), name="google-callback"),
-    path("oauth/apple/", AppleOAuthView.as_view(), name="apple-oauth"),
+    # Google and Apple sign-in through Firebase Auth (views/oauth.py)
     path("oauth/social-login/", SocialLoginView.as_view(), name="social-login"),
     path(
         "oauth/link-account/", OAuthLinkAccountView.as_view(), name="oauth-link-account"

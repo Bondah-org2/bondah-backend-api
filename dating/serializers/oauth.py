@@ -16,73 +16,30 @@ class FirebaseMatchSerializer(serializers.Serializer):
         return value
 
 
-class SocialLoginSerializer(serializers.Serializer):
-    provider = serializers.CharField()
-    access_token = serializers.CharField()
+class FirebaseSignInSerializer(serializers.Serializer):
+    """
+    The ID token the app gets from Firebase Auth after Google or Apple
+    sign-in. The provider is read from the verified token, not from the client.
+    """
 
-    def validate_provider(self, value):
-        if value not in ["google", "apple"]:
-            raise serializers.ValidationError("Provider must be google or apple.")
-        return value
-
-
-# OAuth Serializers
-class GoogleOAuthSerializer(serializers.Serializer):
-    id_token = serializers.CharField(required=False)
-    access_token = serializers.CharField(required=False)
-    
-    def validate(self, attrs):
-        if not attrs.get("id_token") and not attrs.get("access_token"):
-            raise serializers.ValidationError(
-                "Either id_token or access_token is required."
-            )
-        return attrs
-
-
-class AppleOAuthSerializer(serializers.Serializer):
-    identity_token = serializers.CharField()
-    authorization_code = serializers.CharField(required=False)
-    user = serializers.JSONField(required=False)  # Apple user info
-
-    def validate_identity_token(self, value):
-        if not value or len(value) < 10:
-            raise serializers.ValidationError("Invalid identity token format.")
-        return value
-
-
-class OAuthLoginSerializer(serializers.Serializer):
-    provider = serializers.ChoiceField(choices=["google", "apple"])
-    google_data = GoogleOAuthSerializer(required=False)
-    apple_data = AppleOAuthSerializer(required=False)
-
-    def validate(self, attrs):
-        provider = attrs.get("provider")
-
-        if provider == "google":
-            google_data = attrs.get("google_data")
-            if not google_data:
-                raise serializers.ValidationError(
-                    "Google data is required for Google OAuth."
-                )
-            if not google_data.get("access_token"):
-                raise serializers.ValidationError("Google access token is required.")
-        elif provider == "apple":
-            apple_data = attrs.get("apple_data")
-            if not apple_data:
-                raise serializers.ValidationError(
-                    "Apple data is required for Apple OAuth."
-                )
-            if not apple_data.get("identity_token"):
-                raise serializers.ValidationError("Apple identity token is required.")
-
-        return attrs
+    firebase_token = serializers.CharField(max_length=8192)
+    # Apple shares the person's name once, outside the token; only used to
+    # fill in a brand new account
+    name = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
 
 
 class SocialAccountSerializer(serializers.ModelSerializer):
+    # The provider's user id stays on the server; the app only needs which
+    # providers are connected and with which address
+    email = serializers.SerializerMethodField()
+
     class Meta:
         model = SocialAccount
-        fields = ["id", "provider", "provider_user_id", "is_active", "created_at"]
-        read_only_fields = ["id", "created_at"]
+        fields = ["id", "provider", "email", "is_active", "created_at"]
+        read_only_fields = fields
+
+    def get_email(self, obj):
+        return (obj.provider_data or {}).get("email") or ""
 
 
 class UserProfileWithSocialSerializer(serializers.ModelSerializer):
@@ -104,28 +61,3 @@ class UserProfileWithSocialSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "email"]
 
 
-class OAuthLinkSerializer(serializers.Serializer):
-    provider = serializers.ChoiceField(choices=["google", "apple"])
-    access_token = serializers.CharField(required=False)
-    identity_token = serializers.CharField(required=False)
-
-    def validate(self, attrs):
-        provider = attrs.get("provider")
-
-        if provider == "google" and not attrs.get("access_token"):
-            raise serializers.ValidationError(
-                "Access token is required for Google OAuth."
-            )
-        elif provider == "apple" and not attrs.get("identity_token"):
-            raise serializers.ValidationError(
-                "Identity token is required for Apple OAuth."
-            )
-
-        return attrs
-
-
-class GoogleCallbackSerializer(serializers.Serializer):
-    code = serializers.CharField(
-        required=True,
-        help_text="Authorization code returned by Google OAuth"
-    )

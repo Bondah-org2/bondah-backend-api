@@ -32,7 +32,9 @@ from .users import (  # noqa: F401
     UsernameUpdateSerializer,
 )
 from .auth import (  # noqa: F401
+    ChangeEmailSerializer,
     ChangeLoginInfoSerializer,
+    ChangePasswordSerializer,
     ConfirmRegistrationSerializer,
     CustomLoginSerializer,
     CustomRegisterSerializer,
@@ -45,7 +47,6 @@ from .auth import (  # noqa: F401
     RegisterRequestOTPSerializer,
     ResendEmailOTPSerializer,
     ResendOTPSerializer,
-    SecurityPinSetupSerializer,
     TokenRefreshRequestSerializer,
     TokensSerializer,
     TwoStepVerifyOTPSerializer,
@@ -55,14 +56,9 @@ from .auth import (  # noqa: F401
     VerifyOTPSerializer,
 )
 from .oauth import (  # noqa: F401
-    AppleOAuthSerializer,
     FirebaseMatchSerializer,
-    GoogleCallbackSerializer,
-    GoogleOAuthSerializer,
-    OAuthLinkSerializer,
-    OAuthLoginSerializer,
+    FirebaseSignInSerializer,
     SocialAccountSerializer,
-    SocialLoginSerializer,
     UserProfileWithSocialSerializer,
 )
 from .verification import (  # noqa: F401

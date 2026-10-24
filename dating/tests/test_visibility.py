@@ -15,7 +15,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from dating.models import Visibility, Wallet
+from dating.models import Activity, Visibility, Wallet
 from dating.services import wallet_service
 from dating.services.visibility_services import (
     ACTIVE_DAYS,
@@ -183,8 +183,8 @@ class VisibilityTests(VisibilityFixture):
 class VisibilitySchedulerTests(VisibilityFixture):
     """Reminders, end of period and stale renewals (shares the fixture)."""
 
-    @patch("dating.services.visibility_services.notify_user.delay")
-    def test_reminder_once_then_ended_notice(self, notify):
+    @patch("dating.tasks.push_update.delay")
+    def test_reminder_once_then_ended_notice(self, push):
         visibility = self.active(days_left=2)
         with self.captureOnCommitCallbacks(execute=True):
             self.assertEqual(remind_expiring_visibilities(), 1)
@@ -195,8 +195,20 @@ class VisibilitySchedulerTests(VisibilityFixture):
             self.assertEqual(end_finished_visibilities(), 1)
         visibility.refresh_from_db()
         self.assertEqual(visibility.status, "expired")
-        kinds = [c.kwargs["data"]["type"] for c in notify.call_args_list]
-        self.assertEqual(kinds, ["visibility_ending", "visibility_ended"])
+
+        # Both land on the seeker's Updates, from the bondmaker, and are pushed
+        updates = list(Activity.objects.filter(recipient=self.seeker).order_by("created_at"))
+        self.assertEqual([u.action for u in updates], ["visibility_ending", "visibility_ended"])
+        self.assertEqual({u.actor_id for u in updates}, {visibility.bondmaker_id})
+        self.assertEqual(updates[0].metadata["visibility_id"], visibility.id)
+        self.assertEqual(push.call_count, 2)
+
+        self.client.force_authenticate(user=self.seeker)
+        rows = self.client.get(reverse("activity-feed"), {"kind": "updates"}).data["results"]
+        self.assertEqual(rows[0]["message"], "Your visibility with Esi has ended. Renew to be seen again.")
+        self.assertRegex(rows[1]["message"], r"^Your visibility with Esi ends in \d+ days?\. Renew to stay visible\.$")
+        bond_story = self.client.get(reverse("activity-feed"), {"kind": "bondstory"}).data["results"]
+        self.assertEqual(bond_story, [])
 
     def test_stale_renewal_is_refunded(self):
         visibility = self.active(days_left=5)

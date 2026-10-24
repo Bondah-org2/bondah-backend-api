@@ -11,13 +11,22 @@
   comment on their post.
 - Reports go to Team Bondah. Upholding one hides the post or comment, and
   a post report upheld against a bondmaker is a strike (account health).
+- Likes and comments land in the recipient's Updates and are pushed to their
+  devices; tapping the push (or the in-app banner) opens Updates.
 """
+
+from datetime import timedelta
 
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
-from dating.models import BondmakerSubscription, Post, PostComment, PostReport
+from dating.models import Activity, BondmakerSubscription, Post, PostComment, PostReport
+from dating.services import updates_service
+
+# Unliking and liking again within this window doesn't make a second update.
+LIKE_REPEAT_WINDOW = timedelta(hours=24)
+LIKE_ACTIONS = ("post_like", "comment_like")
 
 
 def following(user):
@@ -32,6 +41,27 @@ def visible_posts(user):
     if not user.is_matchmaker:
         audience |= Q(visibility="seekers")
     return Post.objects.filter(is_active=True).filter(audience)
+
+
+def record_activity(*, actor, recipient_id, action: str, metadata: dict):
+    """Add a like or comment to the recipient's Updates and push it once the
+    surrounding transaction commits. Returns None when nothing was recorded:
+    your own content, or a repeat like inside LIKE_REPEAT_WINDOW."""
+    if not recipient_id or recipient_id == actor.id:
+        return None
+    if action in LIKE_ACTIONS:
+        target = "comment_id" if action == "comment_like" else "post_id"
+        repeat = Activity.objects.filter(
+            actor=actor,
+            recipient_id=recipient_id,
+            action=action,
+            created_at__gte=timezone.now() - LIKE_REPEAT_WINDOW,
+            **{f"metadata__{target}": metadata[target]},
+        )
+        if repeat.exists():
+            return None
+
+    return updates_service.record(actor_id=actor.id, recipient_id=recipient_id, action=action, metadata=metadata)
 
 
 def search(qs, text: str):

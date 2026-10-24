@@ -1,213 +1,200 @@
-"""Unit tests for the OAuth authentication and linking flows.
+"""
+Google and Apple sign-in through Firebase Auth.
 
-This module contains test cases to verify the correctness of the Google
-and Apple authentication, account linking, account unlinking, and social
-accounts list endpoints.
+Firebase token checking is mocked at dating.integrations.firebase; everything
+after it (account matching, the 18+ step, bans, linking) runs for real.
 """
 
+from datetime import date
 from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.test.utils import override_settings
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
+
+from dating.integrations.firebase import FirebaseUnavailable
 from dating.models import SocialAccount
-from django.test.utils import override_settings
+
 from .base import TEST_OVERRIDES
 
 User = get_user_model()
 
+VERIFY = "dating.integrations.firebase.verify_sign_in_token"
 
-@override_settings(**TEST_OVERRIDES)
-class OAuthAuthenticationTests(APITestCase):
-    """Test suite for OAuth Authentication and Account Management endpoints."""
 
+def claims(provider="google.com", sub="g-123", email="person@example.com", verified=True, name="Person"):
+    return {
+        "uid": f"firebase-{sub}",
+        "email": email,
+        "email_verified": verified,
+        "name": name,
+        "firebase": {"sign_in_provider": provider, "identities": {provider: [sub], "email": [email]}},
+    }
+
+
+@override_settings(**TEST_OVERRIDES, RATELIMIT_ENABLE=False)
+class SocialSignInTests(APITestCase):
     def setUp(self):
-        """Set up testing environment and baseline data before each test."""
-        # Create a test user for linkage tests
-        self.user = User.objects.create_user(
-            email="existing_user@example.com",
-            password="SecurePassword123!",
-            name="Existing User",
-        )
+        cache.clear()
+        self.url = reverse("social-login")
 
-        # Endpoint URLs
-        self.google_oauth_url = reverse("google-oauth")
-        self.social_login_url = reverse("social-login")
-        self.link_account_url = reverse("oauth-link-account")
-        self.social_accounts_list_url = reverse("social-accounts-list")
+    def sign_in(self, token_claims):
+        with patch(VERIFY, return_value=token_claims):
+            return self.client.post(self.url, {"firebase_token": "token"}, format="json")
 
-    @patch("dating.integrations.oauth.GoogleOAuthVerifier.verify_id_token")
-    def test_mobile_google_oauth_success(self, mock_verify_id_token):
-        """Test mobile app native Google login (GoogleOAuthView)."""
-        mock_verify_id_token.return_value = (
-            {
-                "id": "google-user-123",
-                "email": "new_google_user@example.com",
-                "name": "New Google User",
-                "first_name": "New",
-                "last_name": "Google User",
-                "picture": "https://example.com/pic.jpg",
-                "verified_email": True,
-                "provider": "google",
-            },
-            None,
-        )
+    def test_new_google_user_gets_an_inactive_account_and_the_age_step(self):
+        response = self.sign_in(claims())
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data["is_new_user"])
+        self.assertTrue(response.data["requires_age_verification"])
+        user = User.objects.get(email="person@example.com")
+        self.assertFalse(user.is_active)
+        self.assertFalse(user.has_usable_password())
+        self.assertTrue(SocialAccount.objects.filter(user=user, provider="google", provider_user_id="g-123").exists())
 
-        response = self.client.post(
-            self.google_oauth_url,
-            {"id_token": "some-dummy-id-token"},
+        # The registration token finishes signup through the normal 18+ check
+        age = self.client.post(
+            reverse("verify-age"),
+            {"registration_token": response.data["registration_token"], "date_of_birth": "1995-01-01"},
             format="json",
         )
+        self.assertEqual(age.status_code, status.HTTP_200_OK)
+        user.refresh_from_db()
+        self.assertTrue(user.is_active)
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["status"], "success")
-        self.assertIn("tokens", response.data)
-        self.assertEqual(
-            response.data["user"]["email"], "new_google_user@example.com"
-        )
+    def test_apple_name_from_the_app_fills_a_new_account_only(self):
+        # Apple's token carries no name; the app sends the one Apple shared once
+        with patch(VERIFY, return_value=claims("apple.com", "a-1", "relay@privaterelay.appleid.com", name="")):
+            self.client.post(self.url, {"firebase_token": "token", "name": "Ada Lovelace"}, format="json")
+        user = User.objects.get(email="relay@privaterelay.appleid.com")
+        self.assertEqual(user.name, "Ada Lovelace")
 
-        # Verify SocialAccount was created in database.
-        self.assertTrue(
-            SocialAccount.objects.filter(
-                provider="google", provider_user_id="google-user-123"
-            ).exists()
-        )
+        user.name = "Ada L"
+        user.save(update_fields=["name"])
+        with patch(VERIFY, return_value=claims("apple.com", "a-1", "relay@privaterelay.appleid.com", name="")):
+            self.client.post(self.url, {"firebase_token": "token", "name": "Someone Else"}, format="json")
+        user.refresh_from_db()
+        self.assertEqual(user.name, "Ada L")
 
-    @patch("dating.integrations.oauth.GoogleOAuthVerifier.verify_access_token")
-    def test_unified_social_login_google_success(
-        self, mock_verify_access_token
-    ):
-        """Test web/unified Google login via social-login/ endpoint."""
-        # Mock Google verifying the access token
-        mock_verify_access_token.return_value = (
-            {
-                "id": "google-web-123",
-                "email": "google_web@example.com",
-                "name": "Google Web User",
-                "first_name": "Google",
-                "last_name": "Web User",
-                "picture": "https://example.com/pic.jpg",
-                "verified_email": True,
-                "provider": "google",
-            },
-            None,
-        )
-        response = self.client.post(
-            self.social_login_url,
-            {
-                "provider": "google",
-                "google_data": {"access_token": "valid-mock-access-token-123"},
-            },
+    def test_underage_social_signup_is_refused_at_the_age_step(self):
+        response = self.sign_in(claims())
+        under = date.today().replace(year=date.today().year - 16)
+        age = self.client.post(
+            reverse("verify-age"),
+            {"registration_token": response.data["registration_token"], "date_of_birth": str(under)},
             format="json",
         )
+        self.assertEqual(age.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(User.objects.get(email="person@example.com").is_active)
+
+    def test_returning_user_is_found_by_provider_id_not_email(self):
+        self.sign_in(claims())
+        user = User.objects.get(email="person@example.com")
+        user.date_of_birth = date(1990, 1, 1)
+        user.is_active = True
+        user.save()
+        # Same Google account, different email on the token: still the same person
+        response = self.sign_in(claims(email="renamed@example.com"))
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["status"], "success")
-        self.assertIn("tokens", response.data)
-        self.assertEqual(
-            response.data["user"]["email"], "google_web@example.com"
-        )
+        self.assertFalse(response.data["is_new_user"])
+        self.assertFalse(response.data["requires_age_verification"])
+        self.assertEqual(response.data["user"]["id"], user.pk)
+        self.assertIn("onboarding", response.data)
+        self.assertIn("access", response.data["tokens"])
 
-    @patch("dating.integrations.oauth.AppleOAuthVerifier.verify_identity_token")
-    def test_unified_social_login_apple_success(
-        self, mock_verify_identity_token
-    ):
-        """Test Apple login via social-login/ endpoint."""
-        # Mock Apple verifying identity token
-        mock_verify_identity_token.return_value = (
-            {
-                "id": "apple-user-456",
-                "email": "apple_user@example.com",
-                "email_verified": True,
-                "provider": "apple",
-            },
-            None,
-        )
-
-        response = self.client.post(
-            self.social_login_url,
-            {
-                "provider": "apple",
-                "apple_data": {
-                    "identity_token": "valid-mock-identity-token-456"
-                },
-            },
-            format="json",
-        )
-
+    def test_verified_email_joins_an_existing_password_account(self):
+        existing = User.objects.create_user(email="person@example.com", password="Secure123!", name="Existing")
+        existing.date_of_birth = date(1990, 1, 1)
+        existing.save()
+        response = self.sign_in(claims(email="PERSON@example.com"))
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["status"], "success")
-        self.assertEqual(
-            response.data["user"]["email"], "apple_user@example.com"
-        )
+        self.assertEqual(response.data["user"]["id"], existing.pk)
+        self.assertTrue(SocialAccount.objects.filter(user=existing, provider="google").exists())
 
-    @patch("dating.integrations.oauth.GoogleOAuthVerifier.verify_access_token")
-    def test_link_social_account_success(self, mock_verify_access_token):
-        """Test linking social account to an authenticated user."""
+    def test_unverified_email_never_joins_an_existing_account(self):
+        User.objects.create_user(email="person@example.com", password="Secure123!", name="Victim")
+        response = self.sign_in(claims(verified=False))
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(response.data["code"], "account_exists")
+        self.assertFalse(SocialAccount.objects.exists())
+
+    def test_apple_sign_in(self):
+        response = self.sign_in(claims(provider="apple.com", sub="a-1", email="abc@privaterelay.appleid.com"))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(SocialAccount.objects.filter(provider="apple", provider_user_id="a-1").exists())
+
+    def test_token_from_another_project_or_forged_is_refused(self):
+        response = self.sign_in(None)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(response.data["code"], "social_token_invalid")
+        self.assertFalse(User.objects.exists())
+
+    def test_password_provider_tokens_are_refused(self):
+        response = self.sign_in(claims(provider="password"))
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["code"], "social_provider_unsupported")
+
+    def test_missing_email_on_a_new_account(self):
+        response = self.sign_in(claims(email=None))
+        self.assertEqual(response.data["code"], "email_required")
+
+    def test_banned_user_is_refused(self):
+        self.sign_in(claims())
+        User.objects.filter(email="person@example.com").update(status="banned", status_reason="Spam")
+        response = self.sign_in(claims())
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_firebase_outage_is_a_503_not_a_500(self):
+        with patch(VERIFY, side_effect=FirebaseUnavailable):
+            response = self.client.post(self.url, {"firebase_token": "token"}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    def test_old_direct_google_endpoints_are_gone(self):
+        self.assertEqual(self.client.post("/api/v1/oauth/google/", {}, format="json").status_code, status.HTTP_404_NOT_FOUND)
+
+
+@override_settings(**TEST_OVERRIDES, RATELIMIT_ENABLE=False)
+class LinkedAccountTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(email="existing_user@example.com", password="SecurePassword123!", name="Existing User")
         self.client.force_authenticate(user=self.user)
-        mock_verify_access_token.return_value = (
-            {
-                "id": "google-linked-789",
-                "email": "existing_user@example.com",
-                "provider": "google",
-            },
-            None,
-        )
-        response = self.client.post(
-            self.link_account_url,
-            {"provider": "google", "access_token": "valid-link-access-token"},
-            format="json",
-        )
+        self.link_url = reverse("oauth-link-account")
+        self.list_url = reverse("social-accounts-list")
+
+    def link(self, token_claims):
+        with patch(VERIFY, return_value=token_claims):
+            return self.client.post(self.link_url, {"firebase_token": "token"}, format="json")
+
+    def test_link_google(self):
+        response = self.link(claims(email="existing_user@gmail.com"))
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["status"], "success")
-        self.assertEqual(
-            response.data["message"], "Google account linked successfully"
-        )
-        # Verify linked account is active in DB
-        self.assertTrue(
-            SocialAccount.objects.filter(
-                user=self.user, provider="google", is_active=True
-            ).exists()
-        )
+        self.assertEqual(response.data["social_account"]["provider"], "google")
+        self.assertNotIn("provider_user_id", response.data["social_account"])
 
-    def test_unlink_social_account_success(self):
-        """Test unlinking an active social account."""
-        self.client.force_authenticate(user=self.user)
-        # Create active social account to unlink
-        social_acc = SocialAccount.objects.create(
-            user=self.user,
-            provider="google",
-            provider_user_id="google-linked-789",
-            is_active=True,
-        )
-        # Endpoint is oauth/unlink-account/<provider>/
-        unlink_url = reverse(
-            "oauth-unlink-account", kwargs={"provider": "google"}
-        )
-        response = self.client.delete(unlink_url)
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["status"], "success")
-        # Verify it was set to inactive
-        social_acc.refresh_from_db()
-        self.assertFalse(social_acc.is_active)
+    def test_cannot_take_a_google_account_linked_to_someone_else(self):
+        other = User.objects.create_user(email="other@example.com", password="Other123!x", name="Other")
+        SocialAccount.objects.create(user=other, provider="google", provider_user_id="g-123", is_active=True)
+        response = self.link(claims())
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(SocialAccount.objects.get(provider_user_id="g-123").user, other)
 
-    def test_social_accounts_list(self):
-        """Test listing linked social accounts."""
-        self.client.force_authenticate(user=self.user)
+    def test_list_and_unlink(self):
+        self.link(claims())
+        listed = self.client.get(self.list_url)
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(listed.data["social_accounts"]), 1)
+        self.assertTrue(listed.data["has_password"])
+        self.assertEqual(self.client.delete(reverse("oauth-unlink-account", args=["google"])).status_code, status.HTTP_200_OK)
+        self.assertFalse(SocialAccount.objects.get(provider_user_id="g-123").is_active)
 
-        # Clear any social accounts from prior tests
-        SocialAccount.objects.filter(user=self.user).delete()
-
-        # Link an account
-        SocialAccount.objects.create(
-            user=self.user,
-            provider="google",
-            provider_user_id="google-linked-789",
-            is_active=True,
-        )
-        response = self.client.get(self.social_accounts_list_url)
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["status"], "success")
-        self.assertEqual(len(response.data["social_accounts"]["results"]), 1)
-        self.assertEqual(
-            response.data["social_accounts"]["results"][0]["provider"], "google"
-        )
+    def test_cannot_unlink_the_only_way_to_sign_in(self):
+        self.user.set_unusable_password()
+        self.user.save()
+        self.link(claims())
+        response = self.client.delete(reverse("oauth-unlink-account", args=["google"]))
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["code"], "last_sign_in_method")

@@ -87,7 +87,6 @@ from .users import (
     MatchRequest,
     PasswordResetOTP,
     PasswordResetPurpose,
-    SecurityPin,
     Notification,
     Report,
     Specialisation,
@@ -192,7 +191,6 @@ __all__ = [
     "MatchRequest",
     "PasswordResetOTP",
     "PasswordResetPurpose",
-    "SecurityPin",
     "Notification",
     "Report",
     # Account health

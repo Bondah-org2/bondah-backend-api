@@ -15,7 +15,16 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from dating.models import AdminPermission, BondmakerSubscription, Post, PostComment, PostReport, Strike
+from dating.models import (
+    Activity,
+    AdminPermission,
+    BondmakerSubscription,
+    DeviceRegistration,
+    Post,
+    PostComment,
+    PostReport,
+    Strike,
+)
 
 User = get_user_model()
 
@@ -300,3 +309,99 @@ class UpdatesTests(BondStoryFixture):
         self.assertTrue(self.client.get(reverse(POSTS)).data["results"][0]["following_author"])
         self.as_user(self.seeker)
         self.assertFalse(self.client.get(reverse(POSTS)).data["results"][0]["following_author"])
+
+
+class UpdatePushTests(BondStoryFixture):
+    """Likes and comments are pushed to the recipient, and the push opens Updates."""
+
+    def like_post(self, user, p):
+        self.as_user(user)
+        return self.client.post(reverse("bondstory-posts-interact", kwargs={"pk": p.pk}), {"interaction_type": "like"})
+
+    @patch("dating.tasks.push_update.delay")
+    def test_comment_is_pushed_after_commit(self, push):
+        p = self.post()
+        self.as_user(self.seeker)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(self.comments_url(p), {"content": "Beautiful"}, format="json")
+        activity = Activity.objects.get(action="post_comment")
+        push.assert_called_once_with(str(activity.id))
+
+    @patch("dating.tasks.push_update.delay")
+    def test_unlike_and_like_again_is_one_update(self, push):
+        p = self.post()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.like_post(self.seeker, p)
+            self.like_post(self.seeker, p)
+            self.like_post(self.seeker, p)
+        self.assertEqual(Activity.objects.filter(action="post_like").count(), 1)
+        self.assertEqual(push.call_count, 1)
+
+    @patch("dating.tasks.push_update.delay")
+    def test_own_content_makes_no_update(self, push):
+        p = self.post()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.like_post(self.author, p)
+        self.assertFalse(Activity.objects.exists())
+        push.assert_not_called()
+
+    def push_task(self, activity):
+        from dating.tasks import push_update
+
+        with patch("dating.integrations.expo.send_push_notification") as expo:
+            sent = push_update(str(activity.id))
+        return sent, expo
+
+    def test_push_carries_what_the_app_needs_to_open_updates(self):
+        DeviceRegistration.objects.create(user=self.author, device_id="d1", device_type="ios", push_token="ExponentPushToken[x]", token_type="expo")
+        p = self.post()
+        activity = Activity.objects.create(actor=self.seeker, recipient=self.author, action="post_like", metadata={"post_id": p.id})
+        sent, expo = self.push_task(activity)
+        self.assertEqual(sent, 1)
+        kwargs = expo.call_args.kwargs
+        self.assertEqual(kwargs["body"], "Ama liked your post")
+        self.assertEqual(kwargs["data"]["type"], "activity")
+        self.assertEqual(kwargs["data"]["kind"], "bondstory")
+        self.assertEqual(kwargs["data"]["activity_id"], str(activity.id))
+        self.assertEqual(kwargs["data"]["post_id"], p.id)
+
+    def test_push_respects_notification_settings(self):
+        DeviceRegistration.objects.create(user=self.author, device_id="d1", device_type="ios", push_token="ExponentPushToken[x]", token_type="expo")
+        p = self.post()
+        like = Activity.objects.create(actor=self.seeker, recipient=self.author, action="post_like", metadata={"post_id": p.id})
+        comment = Activity.objects.create(actor=self.seeker, recipient=self.author, action="post_comment", metadata={"post_id": p.id})
+
+        User.objects.filter(pk=self.author.pk).update(notify_on_like=False)
+        self.assertEqual(self.push_task(like)[0], 0)
+        self.assertEqual(self.push_task(comment)[0], 1)
+
+        User.objects.filter(pk=self.author.pk).update(push_notifications_enabled=False)
+        self.assertEqual(self.push_task(comment)[0], 0)
+
+    def test_suggestion_and_visibility_pushes_say_where_to_go(self):
+        DeviceRegistration.objects.create(user=self.seeker, device_id="d2", device_type="ios", push_token="ExponentPushToken[y]", token_type="expo")
+        suggestion = Activity.objects.create(
+            actor=self.author, recipient=self.seeker, action="match_suggestion",
+            metadata={"suggestion_id": 7, "suggested_name": "Kwame"},
+        )
+        ending = Activity.objects.create(
+            actor=self.author, recipient=self.seeker, action="visibility_ending",
+            metadata={"visibility_id": 3, "days": 1},
+        )
+
+        sent, expo = self.push_task(suggestion)
+        self.assertEqual(sent, 1)
+        self.assertEqual(expo.call_args.kwargs["title"], "New match suggestion")
+        self.assertEqual(expo.call_args.kwargs["body"], "Esi suggested Kwame for you")
+        self.assertEqual(expo.call_args.kwargs["data"]["kind"], "suggestion")
+        self.assertEqual(expo.call_args.kwargs["data"]["suggestion_id"], 7)
+
+        sent, expo = self.push_task(ending)
+        self.assertEqual(expo.call_args.kwargs["body"], "Your visibility with Esi ends in 1 day. Renew to stay visible.")
+        self.assertEqual(expo.call_args.kwargs["data"]["kind"], "visibility")
+        self.assertEqual(expo.call_args.kwargs["data"]["visibility_id"], 3)
+
+        # Match alerts off silences suggestions; visibility notices still go
+        User.objects.filter(pk=self.seeker.pk).update(notify_on_new_match=False, notify_on_like=False)
+        self.assertEqual(self.push_task(suggestion)[0], 0)
+        self.assertEqual(self.push_task(ending)[0], 1)

@@ -1,4 +1,13 @@
-"""OAuth utility functions for Google and Apple authentication.
+"""ARCHIVED in Phase 12 (authentication). Not imported.
+
+Replaced by Firebase sign-in (dating/services/auth_service.py). Problems that
+led to the replacement: Google access tokens were accepted through the
+userinfo endpoint with no audience check (a token from any Google app signed
+in as that person), accounts were linked by email without checking
+email_verified, the email was looked up before the provider's user id, and
+only one Google client id was accepted.
+
+OAuth utility functions for Google and Apple authentication.
 
 Provides verification classes for Google and Apple OAuth tokens,
 user creation/linking from OAuth data, and JWT token generation

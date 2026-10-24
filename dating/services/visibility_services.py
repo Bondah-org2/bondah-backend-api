@@ -21,7 +21,7 @@ from django.utils import timezone
 
 from dating.models import Visibility
 from dating.tasks import notify_user
-from . import wallet_service
+from . import updates_service, wallet_service
 
 PRIVATE_COST = 10
 PRIVATE_RENEWAL_COST = 5
@@ -270,11 +270,11 @@ def end_finished_visibilities(now=None, batch_size: int = 500) -> int:
                 status="expired", updated_at=now
             )
             if updated:
-                _notify(
-                    visibility.owner_id,
-                    "Your visibility has ended",
-                    f"You're no longer visible with {visibility.bondmaker.name}. Renew to be seen again.",
-                    {"type": "visibility_ended", "visibility_id": visibility.id},
+                updates_service.record(
+                    actor_id=visibility.bondmaker_id,
+                    recipient_id=visibility.owner_id,
+                    action="visibility_ended",
+                    metadata={"visibility_id": visibility.id, "visibility_type": visibility.visibility},
                 )
                 ended += 1
     return ended
@@ -301,11 +301,11 @@ def remind_expiring_visibilities(now=None, batch_size: int = 500) -> int:
             )
             if updated:
                 days = max(1, (visibility.expires_at - now).days)
-                _notify(
-                    visibility.owner_id,
-                    "Your visibility ends soon",
-                    f"Your visibility with {visibility.bondmaker.name} ends in {days} day(s). Renew to stay visible.",
-                    {"type": "visibility_ending", "visibility_id": visibility.id},
+                updates_service.record(
+                    actor_id=visibility.bondmaker_id,
+                    recipient_id=visibility.owner_id,
+                    action="visibility_ending",
+                    metadata={"visibility_id": visibility.id, "visibility_type": visibility.visibility, "days": days},
                 )
                 reminded += 1
     return reminded

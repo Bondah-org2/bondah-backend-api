@@ -202,9 +202,8 @@ class PostCommentViewSet(viewsets.ModelViewSet):
         with transaction.atomic():
             comment = serializer.save(author=self.request.user, post=post)
             Post.objects.filter(id=post.id).update(comments_count=F("comments_count") + 1)
-        if post.author_id != self.request.user.id:
-            Activity.objects.create(
-                actor=self.request.user, recipient=post.author, action="post_comment",
+            feed_service.record_activity(
+                actor=self.request.user, recipient_id=post.author_id, action="post_comment",
                 metadata={"post_id": post.id, "comment_id": comment.id},
             )
 
@@ -232,15 +231,14 @@ class PostCommentViewSet(viewsets.ModelViewSet):
             obj, created = CommentInteraction.objects.get_or_create(user=request.user, comment=comment)
             if created:
                 PostComment.objects.filter(id=comment.id).update(likes_count=F("likes_count") + 1)
-                if comment.author_id != request.user.id:
-                    Activity.objects.create(
-                        actor=request.user, recipient=comment.author, action="comment_like",
-                        metadata={
-                            "post_id": comment.post_id,
-                            "comment_id": comment.id,
-                            "post_author_name": self._post().author.name,
-                        },
-                    )
+                feed_service.record_activity(
+                    actor=request.user, recipient_id=comment.author_id, action="comment_like",
+                    metadata={
+                        "post_id": comment.post_id,
+                        "comment_id": comment.id,
+                        "post_author_name": self._post().author.name,
+                    },
+                )
             else:
                 obj.delete()
                 PostComment.objects.filter(id=comment.id, likes_count__gt=0).update(likes_count=F("likes_count") - 1)
@@ -270,7 +268,8 @@ class PostCommentViewSet(viewsets.ModelViewSet):
     tags=["Activity Feeds"]
 )
 class ActivityFeedView(generics.ListAPIView):
-    """activity/  ?kind=bondstory: only Bond Story likes and comments."""
+    """activity/  ?kind=updates: the Updates screen (Bond Story, suggestions,
+    visibility). ?kind=bondstory: only Bond Story likes and comments."""
 
     permission_classes = [IsAuthenticated]
     serializer_class = ActivityFeedSerializer
@@ -278,8 +277,11 @@ class ActivityFeedView(generics.ListAPIView):
 
     def get_queryset(self):
         qs = Activity.objects.filter(recipient=self.request.user).select_related("actor")
-        if self.request.query_params.get("kind") == "bondstory":
+        kind = self.request.query_params.get("kind")
+        if kind == "bondstory":
             qs = qs.filter(action__in=Activity.BOND_STORY_ACTIONS)
+        elif kind == "updates":
+            qs = qs.filter(action__in=Activity.UPDATE_ACTIONS)
         return qs
 
 

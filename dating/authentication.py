@@ -29,6 +29,11 @@ class StatusAwareJWTAuthentication(JWTAuthentication):
         if result is None:
             return None
         user, token = result
+        # Signed out everywhere (password change or reset, or by an admin)
+        from .services.auth_service import token_is_revoked
+
+        if token_is_revoked(user, token):
+            raise exceptions.AuthenticationFailed({"detail": "Session expired. Please sign in again.", "code": "token_invalid"})
         status = getattr(user, "status", "active")
         if status == "banned":
             raise AccountBanned({"detail": user.status_reason or AccountBanned.default_detail, "code": "account_banned"})

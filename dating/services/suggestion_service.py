@@ -29,7 +29,7 @@ from django.utils import timezone
 
 from dating.models import SuggestedMatch, User, UserMatch, Visibility
 from dating.tasks import notify_user
-from . import match_service
+from . import match_service, updates_service
 MAX_CLIENTS_PER_SUGGESTION = 50
 ONLINE_WINDOW = timedelta(minutes=3)
 
@@ -226,17 +226,20 @@ def create_suggestions(*, bondmaker, suggested_user_id: int, client_ids, note: s
     )
 
     if eligible:
-        transaction.on_commit(lambda: _notify_clients(eligible, bondmaker, suggested))
+        # bulk_create with ignore_conflicts returns no ids, so read the rows back
+        rows = SuggestedMatch.objects.filter(bondmaker=bondmaker, suggested_user=suggested, user_id__in=eligible)
+        _notify_clients(rows.only("id", "user_id"), bondmaker, suggested)
     return len(created), skipped
 
 
-def _notify_clients(client_ids, bondmaker, suggested):
-    for client_id in client_ids:
-        notify_user.delay(
-            user_id=client_id,
-            title="New match suggestion",
-            message=f"{bondmaker.name} thinks you'd get on with {suggested.name}.",
-            data={"type": "match_suggestion"},
+def _notify_clients(suggestions, bondmaker, suggested):
+    """Each client gets an Updates entry (and push) that opens Suggestions."""
+    for suggestion in suggestions:
+        updates_service.record(
+            actor_id=bondmaker.id,
+            recipient_id=suggestion.user_id,
+            action="match_suggestion",
+            metadata={"suggestion_id": suggestion.id, "suggested_name": suggested.name},
         )
 
 

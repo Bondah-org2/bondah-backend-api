@@ -13,10 +13,18 @@ from django.db import transaction
 from django.db.models import F
 from datetime import date
 from rest_framework.validators import UniqueValidator
-from ..models import User, EmailVerification, PhoneVerification, PasswordResetOTP, SecurityPin
+from ..models import User, EmailVerification, PhoneVerification, PasswordResetOTP
+from ..services.auth_service import normalize_email, password_problem
 from django.core.exceptions import ValidationError
 
 logger = logging.getLogger(__name__)
+
+
+class NormalizedEmailField(serializers.EmailField):
+    """Emails are stored in lowercase, so every input is lowercased too."""
+
+    def to_internal_value(self, data):
+        return normalize_email(super().to_internal_value(data))
 
 
 # class JobListSerializer(serializers.ModelSerializer):
@@ -36,9 +44,8 @@ logger = logging.getLogger(__name__)
 #             "createdAt",
 #         ]
 class UserLoginRequestSerializer(serializers.Serializer):
-    # firebase_token = serializers.CharField(required=False)
-    email = serializers.EmailField()
-    password = serializers.CharField()
+    email = NormalizedEmailField()
+    password = serializers.CharField(trim_whitespace=False, max_length=128)
 
 
 class UserLogoutRequestSerializer(serializers.Serializer):
@@ -93,8 +100,8 @@ class CustomRegisterSerializer(serializers.ModelSerializer):
 
 
 class CustomLoginSerializer(serializers.Serializer):
-    email = serializers.EmailField()
-    password = serializers.CharField()
+    email = NormalizedEmailField()
+    password = serializers.CharField(trim_whitespace=False)
 
     def validate(self, attrs):
         email = attrs.get("email")
@@ -127,146 +134,65 @@ class CustomLoginSerializer(serializers.Serializer):
 
 
 class PasswordResetSerializer(serializers.Serializer):
-    email = serializers.EmailField()
-    purpose = serializers.CharField(default=PasswordResetPurpose.PASSWORD_RESET)
+    # What the code is for is decided by the endpoint, never by the client
+    email = NormalizedEmailField()
 
 
 class PasswordResetConfirmSerializer(serializers.Serializer):
     reset_token = serializers.UUIDField()
-    new_password = serializers.CharField(validators=[validate_password])
-    new_password_confirm = serializers.CharField()
-    purpose = serializers.CharField(default=PasswordResetPurpose.PASSWORD_RESET)
-
+    new_password = serializers.CharField(trim_whitespace=False, max_length=128)
+    new_password_confirm = serializers.CharField(trim_whitespace=False, max_length=128)
 
     def validate(self, attrs):
         if attrs["new_password"] != attrs["new_password_confirm"]:
-            raise serializers.ValidationError(
-                {"new_password_confirm": "Passwords do not match."}
-            )
+            raise serializers.ValidationError({"new_password_confirm": "Passwords do not match."})
         return attrs
 
-    def save(self, **kwargs):
-        reset_token = self.validated_data["reset_token"]
-        purpose = self.validated_data["purpose"]
 
-        # Atomic operation to ensure the token is used only once
-        with transaction.atomic():
-            otp_record = get_object_or_404(
-                PasswordResetOTP,
-                reset_token=reset_token,
-                purpose=purpose,
-                is_used=True,  # Should already be used in OTP verification
-            )
+class ChangePasswordSerializer(serializers.Serializer):
+    current_password = serializers.CharField(trim_whitespace=False, max_length=128)
+    new_password = serializers.CharField(trim_whitespace=False, max_length=128)
+    new_password_confirm = serializers.CharField(trim_whitespace=False, max_length=128)
 
-            user = User.objects.get(email=otp_record.email)
-            user.set_password(self.validated_data["new_password"])
-            user.save()
+    def validate(self, attrs):
+        if attrs["new_password"] != attrs["new_password_confirm"]:
+            raise serializers.ValidationError({"new_password_confirm": "Passwords do not match."})
+        return attrs
 
-            # Invalidate token
-            otp_record.reset_token = None
-            otp_record.save()
 
-            # Invalidate Refresh Token so as to prevent anyone with refresh being able to have access to account
-            from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
-
-            tokens = OutstandingToken.objects.filter(user=user)
-            for token in tokens:
-                BlacklistedToken.objects.get_or_create(token=token)
-
-        return user
+class ChangeEmailSerializer(serializers.Serializer):
+    current_password = serializers.CharField(trim_whitespace=False, max_length=128)
+    new_email = NormalizedEmailField()
 
 
 class ChangeLoginInfoSerializer(serializers.Serializer):
-    current_password = serializers.CharField(required=True)
-    new_email = serializers.EmailField(required=False)
-    new_password = serializers.CharField(required=False)
+    """Older combined endpoint; the app uses change-password/ and change-email/."""
+
+    current_password = serializers.CharField(trim_whitespace=False, max_length=128)
+    new_email = NormalizedEmailField(required=False)
+    new_password = serializers.CharField(required=False, trim_whitespace=False, max_length=128)
 
     def validate(self, attrs):
-        current_password = attrs.get("current_password")
-        new_email = attrs.get("new_email")
-        new_password = attrs.get("new_password")
-
-        request = self.context["request"]
-        
-        if not request.user.check_password(current_password):
-            raise serializers.ValidationError({"current_password": "Incorrect password."})
-        
-        if new_email and User.objects.filter(email=new_email).exclude(id=request.user.id).exists():
-            raise serializers.ValidationError({"new_email": "Email already in use."})
-
-        if new_password:
-            try:
-                validate_password(new_password, user=request.user)
-            except ValidationError as exc:
-                raise serializers.ValidationError({"new_password": list(exc.messages)})
-
+        if not attrs.get("new_email") and not attrs.get("new_password"):
+            raise serializers.ValidationError("Send a new email or a new password.")
         return attrs
-
-    def save(self, **kwargs):
-        user = self.context["request"].user
-        new_email = self.validated_data.get("new_email")
-        new_password = self.validated_data.get("new_password")
-
-        if new_email:
-            user.pending_email = new_email
-
-        if new_password:
-            user.set_password(new_password)
-
-        user.save()
-        return user
-        
-        if new_password:
-            self.request.user.set_password(new_password)
-        
-        self.request.user.save()
-        
-        return self.request.user
-
-
-class SecurityPinSetupSerializer(serializers.Serializer):
-    pin = serializers.CharField(min_length=4, max_length=4)
-    confirm_pin = serializers.CharField(min_length=4, max_length=4)
-
-    def validate(self, attrs):
-        pin = attrs.get("pin")
-        confirm_pin = attrs.get("confirm_pin")
-
-        if not pin.isdigit():
-            raise serializers.ValidationError({"pin": "PIN must be exactly 4 digits."})
-
-        if pin != confirm_pin:
-            raise serializers.ValidationError({"confirm_pin": "PINs do not match."})
-
-        return attrs
-
-    def save(self, **kwargs):
-        user = self.context["request"].user
-        pin = self.validated_data["pin"]
-
-        security_pin, _ = SecurityPin.objects.get_or_create(user=user)
-        security_pin.set_pin(pin)
-        security_pin.save()
-
-        return security_pin
 
 
 class TwoStepVerifyOTPSerializer(serializers.Serializer):
-    otp = serializers.CharField()
+    otp = serializers.CharField(max_length=6)
 
 
 class PasswordResetResendSerializer(serializers.Serializer):
-    email = serializers.EmailField()
+    email = NormalizedEmailField()
 
 
 class OTPSerializer(serializers.Serializer):
-    otp = serializers.CharField()
-    email = serializers.EmailField()
-    purpose = serializers.CharField(default=PasswordResetPurpose.PASSWORD_RESET)
+    otp = serializers.CharField(max_length=6)
+    email = NormalizedEmailField()
 
 
 class RegisterRequestOTPSerializer(serializers.Serializer):
-    email = serializers.EmailField(
+    email = NormalizedEmailField(
         validators=[
             UniqueValidator(
                 queryset=User.objects.all(), message="Email already registered."
@@ -301,7 +227,7 @@ class RegisterRequestOTPSerializer(serializers.Serializer):
 
 
 class VerifyOTPSerializer(serializers.Serializer):
-    email = serializers.EmailField()
+    email = NormalizedEmailField()
     otp_code = serializers.CharField(max_length=6)
 
     def validate(self, attrs):
@@ -379,32 +305,10 @@ class ConfirmRegistrationSerializer(serializers.Serializer):
     
     @classmethod
     def validate_password_strength(cls, v: str) -> str:
-        """
-        Validate that the password meets the strength requirements:
-        - At least 8 characters long
-        - Contains at least one uppercase letter
-        - Contains at least one lowercase letter
-        - Contains at least one digit
-        - Contains at least one special character
-        """
-        import re
-
-        if len(v) < 8:
-            raise serializers.ValidationError(
-                "Password must be at least 8 characters long"
-            )
-        
-        if not re.search(r"[A-Z]", v):
-            raise serializers.ValidationError(
-                "Password must contain at least one uppercase letter"
-            )
-        
-        if not re.search(r"[a-z]", v):
-            raise serializers.ValidationError("Password must contain at least one lowercase letter")
-        if not re.search(r"\d", v):
-            raise serializers.ValidationError("Password must contain at least one digit")
-        if not re.search(r'[!@#$%^&*(),.?":{}|<>]', v):
-            raise serializers.ValidationError("Password must contain at least one special character")
+        """The shared rules in auth_service.password_problem."""
+        problem = password_problem(v)
+        if problem:
+            raise serializers.ValidationError(problem)
         return v
 
 

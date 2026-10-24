@@ -19,7 +19,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from dating.models import Chat, MatchRequest, SuggestedMatch, Visibility, Wallet
+from dating.models import Activity, Chat, MatchRequest, SuggestedMatch, Visibility, Wallet
 from dating.services import match_service, wallet_service
 
 User = get_user_model()
@@ -32,6 +32,7 @@ TEST_OVERRIDES = dict(
 )
 
 NOTIFY = "dating.services.suggestion_service.notify_user"
+PUSH = "dating.tasks.push_update.delay"
 
 
 def make_user(email, name, **extra):
@@ -176,15 +177,22 @@ class SuggestingTests(SuggestionFixture):
         not_mine = make_user("x@example.com", "Akos")
         visible(not_mine, self.other_bm)
 
-        with patch(NOTIFY) as notify, self.captureOnCommitCallbacks(execute=True):
+        with patch(PUSH) as push, self.captureOnCommitCallbacks(execute=True):
             response = self.suggest([self.client_user.id, not_mine.id])
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertEqual(response.data["created"], 1)
         self.assertEqual(response.data["skipped_client_ids"], [not_mine.id])
 
-        # Only the client hears about it; the suggested person isn't told yet.
-        notified = {c.kwargs["user_id"] for c in notify.delay.call_args_list}
-        self.assertEqual(notified, {self.client_user.id})
+        # Only the client hears about it (an Updates entry, pushed); the
+        # suggested person isn't told yet.
+        update = Activity.objects.get(action="match_suggestion")
+        self.assertEqual(update.recipient_id, self.client_user.id)
+        self.assertEqual(update.actor_id, self.bondmaker.id)
+        self.assertEqual(update.metadata["suggestion_id"], SuggestedMatch.objects.get().id)
+        push.assert_called_once_with(str(update.id))
+        self.as_user(self.client_user)
+        rows = self.client.get(reverse("activity-feed"), {"kind": "updates"}).data["results"]
+        self.assertEqual(rows[0]["message"], f"{self.bondmaker.name} suggested {update.metadata['suggested_name']} for you")
 
         with patch(NOTIFY):
             again = self.suggest([self.client_user.id])

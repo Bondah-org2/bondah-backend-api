@@ -83,7 +83,12 @@ class AdminRole(models.Model):
 class User(AbstractUser):
     name = models.CharField(max_length=100)
     email = models.EmailField(unique=True)
-    pending_email = models.EmailField(unique=True, null=True, blank=True)
+    # New address waiting for its code. Not unique: two people can ask for the
+    # same free address, and the first to confirm it gets it.
+    pending_email = models.EmailField(null=True, blank=True, db_index=True)
+    # Tokens issued before this moment are refused (password change or reset,
+    # or an admin signing the account out everywhere)
+    sessions_revoked_at = models.DateTimeField(null=True, blank=True)
     gender = models.CharField(
         max_length=20,
         choices=[
@@ -1473,56 +1478,39 @@ class PasswordResetPurpose(models.TextChoices):
 
 
 class PasswordResetOTP(models.Model):
+    """A one-time email code. Issued and checked by services/auth_service.py."""
+
+    CODE_TTL = timedelta(minutes=10)
+    MAX_ATTEMPTS = 5
+
     email = models.EmailField()
+    # Set for email-change codes, so two people asking for the same new
+    # address don't cancel each other's code
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, null=True, blank=True, related_name="one_time_codes"
+    )
     otp = models.CharField(max_length=6)
     created_at = models.DateTimeField(auto_now_add=True)
     is_used = models.BooleanField(default=False)
-    reset_token = models.UUIDField(default=uuid.uuid4, editable=False, null=True, blank=True)
+    # Wrong codes entered; the code stops working after MAX_ATTEMPTS
+    failed_attempts = models.PositiveSmallIntegerField(default=0)
+    # A reset code swaps for reset_token once it is entered correctly; the
+    # token works for a short time after verified_at, once
+    verified_at = models.DateTimeField(null=True, blank=True)
+    reset_token = models.UUIDField(null=True, blank=True, unique=True)
     purpose = models.CharField(
         max_length=30,
         choices=PasswordResetPurpose.choices,
         default=PasswordResetPurpose.PASSWORD_RESET
     )
 
+    class Meta:
+        indexes = [
+            models.Index(fields=["email", "purpose", "-created_at"], name="otp_email_purpose_idx"),
+        ]
+
     def is_expired(self):
-        return timezone.now() > self.created_at + timedelta(minutes=10)
-
-    @classmethod
-    def can_resend_for_email(cls, email, purpose):
-        recent_attempts = cls.objects.filter(
-            email=email,
-            purpose=purpose,
-            created_at__gte=timezone.now() - timedelta(minutes=1),
-        ).count()
-        return recent_attempts < 3
-
-    @staticmethod
-    def generate_otp():
-        return "".join(random.choices(string.digits, k=6))
-
-
-class SecurityPin(models.Model):
-    user = models.OneToOneField(
-        User,
-        on_delete=models.CASCADE,
-        related_name="security_pin"
-    )
-    pin_hash = models.CharField(
-        max_length=128
-    )
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    def set_pin(self, raw_pin):
-        self.pin_hash = make_password(raw_pin)
-
-    def check_pin(self, raw_pin):
-        return check_password(raw_pin, self.pin_hash)
-
-    @staticmethod
-    def generate_pin():
-        return "".join(random.choices(string.digits, k=6))
-    
+        return timezone.now() > self.created_at + self.CODE_TTL
 
 
 class Notification(models.Model):

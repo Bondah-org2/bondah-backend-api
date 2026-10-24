@@ -3,6 +3,14 @@ from django.contrib.auth.models import BaseUserManager
 
 class UserManager(BaseUserManager):
 
+    @classmethod
+    def normalize_email(cls, email):
+        # The whole address, not just the domain: A@x.com and a@x.com are one person
+        return (email or "").strip().lower()
+
+    def get_by_natural_key(self, username):
+        return self.get(**{self.model.USERNAME_FIELD: self.normalize_email(username)})
+
     def create_user(self, email, password=None, **extra_fields):
         if not email:
             raise ValueError("The Email field must be set")

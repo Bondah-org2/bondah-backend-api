@@ -33,7 +33,9 @@ from .admin_panel import (  # noqa: F401
     UpdateAdminMemberView,
 )
 from .auth import (  # noqa: F401
+    ChangeEmailView,
     ChangeLoginInfoView,
+    ChangePasswordView,
     ConfirmRegistrationView,
     PasswordResendOTPView,
     PasswordResetConfirmView,
@@ -41,7 +43,6 @@ from .auth import (  # noqa: F401
     PasswordResetView,
     RegisterRequestOTPView,
     ResendEmailOTPView,
-    SecurityPinSetupView,
     TokenRefreshView,
     TwoStepResendOTPView,
     TwoStepVerifyOTPView,
@@ -51,9 +52,6 @@ from .auth import (  # noqa: F401
     VerifyOTPView,
 )
 from .oauth import (  # noqa: F401
-    AppleOAuthView,
-    GoogleOAuthCallbackView,
-    GoogleOAuthView,
     OAuthLinkAccountView,
     OAuthUnlinkAccountView,
     SocialAccountsListView,

@@ -5,6 +5,7 @@ from ..models import Activity, Post, PostComment, PostInteraction, Story, StoryV
 from django.db.models import F
 
 from ..media_refs import MediaRefsMixin
+from ..services import feed_service
 
 
 class PostCommentSerializer(serializers.ModelSerializer):
@@ -343,13 +344,9 @@ class PostInteractionSerializer(serializers.ModelSerializer):
                 Post.objects.filter(id=post.id).update(
                     likes_count=F("likes_count") + 1
                 )
-                if post.author_id != user.id:
-                    Activity.objects.create(
-                        actor=user,
-                        recipient=post.author,
-                        action="post_like",
-                        metadata={"post_id": post.id},
-                    )
+                feed_service.record_activity(
+                    actor=user, recipient_id=post.author_id, action="post_like", metadata={"post_id": post.id}
+                )
             else:
                 interaction.delete()
                 Post.objects.filter(id=post.id).update(

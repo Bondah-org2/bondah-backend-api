@@ -182,7 +182,8 @@ def _delete_personal_records(user):
         ("SearchQuery", "user"), ("FeedSearch", "user"), ("UserSocialHandle", "user"),
         ("UserSecurityQuestion", "user"), ("BondmakerApplication", "user"), ("DocumentVerification", "user"),
         ("SelfieVerification", "user"), ("LivenessVerification", "user"),
-        ("PhoneVerification", "user"), ("EmailVerification", "user"), ("SecurityPin", "user"),
+        ("PhoneVerification", "user"), ("EmailVerification", "user"), ("PasswordResetOTP", "user"),
+        ("SocialAccount", "user"),
         ("TwoFactorAuth", "user"), ("UserProfileView", "viewer"), ("UserProfileView", "viewed_user"),
         ("RecommendationEngine", "user"), ("RecommendationEngine", "recommended_user"),
         ("Notification", "user"), ("Activity", "actor"), ("Activity", "recipient"),
@@ -195,6 +196,8 @@ def _delete_personal_records(user):
         model_cls = getattr(m, model, None)
         if model_cls is not None:
             model_cls.objects.filter(**{field: user}).delete()
+    # Password reset codes are keyed by address, not by user
+    m.PasswordResetOTP.objects.filter(email=user.email).delete()
 
     # Allauth and DRF token rows (social logins, legacy tokens)
     for app_label, model in (("socialaccount", "SocialAccount"), ("account", "EmailAddress"), ("authtoken", "Token")):

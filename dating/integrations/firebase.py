@@ -3,42 +3,71 @@ Firebase utilities for the dating app.
 Handles authentication, Firestore operations, and Firebase Cloud Messaging.
 """
 
+import json
+import threading
+
 import firebase_admin
 from firebase_admin import auth, firestore, messaging
 from django.conf import settings
-from ..models.users import User  # Import your User model
 import logging
 from firebase_admin import credentials
-from typing import Optional, Dict
 from ..models import DeviceRegistration
 from firebase_admin.exceptions import FirebaseError
 from .circuit_breakers import firebase_breaker
 
 logger = logging.getLogger(__name__)
 
-# Remove global Firestore client initialization - will be lazy loaded
 _db = None
+_init_lock = threading.Lock()
+
+
+class FirebaseUnavailable(Exception):
+    """Google's signing keys or the credentials could not be loaded."""
+
+
+def get_app():
+    """The default Firebase app, created from the service account on first use."""
+    try:
+        return firebase_admin.get_app()
+    except ValueError:
+        pass
+    with _init_lock:
+        try:
+            return firebase_admin.get_app()
+        except ValueError:
+            if settings.FIREBASE_CREDENTIALS_JSON:
+                cred = credentials.Certificate(json.loads(settings.FIREBASE_CREDENTIALS_JSON))
+            else:
+                cred = credentials.Certificate(settings.FIREBASE_CREDENTIALS_PATH)
+            return firebase_admin.initialize_app(cred)
+
+
+def verify_sign_in_token(id_token: str) -> dict | None:
+    """
+    Claims of a Firebase ID token issued to this project, or None if the token
+    is forged, expired, revoked or meant for another project. firebase-admin
+    checks the signature, the audience (our project id) and the issuer.
+    """
+    try:
+        app = get_app()
+    except (ValueError, OSError) as exc:
+        logger.error("Firebase credentials could not be loaded: %s", exc)
+        raise FirebaseUnavailable from exc
+    try:
+        return auth.verify_id_token(id_token, app=app, clock_skew_seconds=10)
+    except auth.CertificateFetchError as exc:
+        logger.warning("Could not fetch Firebase signing keys: %s", exc)
+        raise FirebaseUnavailable from exc
+    except (auth.InvalidIdTokenError, auth.ExpiredIdTokenError, auth.RevokedIdTokenError,
+            auth.UserDisabledError, ValueError):
+        return None
 
 
 def get_firestore_client():
     """Get Firestore client with lazy initialization"""
     global _db
     if _db is None:
-        # Ensure Firebase is initialized
-        if not firebase_admin._apps:
-            # This should have been initialized in settings.py, but just in case
-            if (
-                hasattr(settings, "FIREBASE_CREDENTIALS_JSON")
-                and settings.FIREBASE_CREDENTIALS_JSON
-            ):
-                import json
-
-                cred_dict = json.loads(settings.FIREBASE_CREDENTIALS_JSON)
-                cred = credentials.Certificate(cred_dict)
-            else:
-                cred = credentials.Certificate(settings.FIREBASE_CREDENTIALS_PATH)
-            firebase_admin.initialize_app(cred)
-        _db = firestore.client()
+        _db = firestore.client(app=get_app())
     return _db
 
 
@@ -65,39 +94,6 @@ def ensure_firestore_user_document(uid, user):
             )
     except Exception as e:
         logger.error(f"Error ensuring Firestore user document: {e}")
-
-
-def verify_firebase_token(id_token):
-    """
-    Verify a Firebase ID token and return decoded claims.
-    Used for authenticating users in views.
-    """
-    try:
-        decoded_token = auth.verify_id_token(id_token)
-        return decoded_token  # Contains uid, email, etc.
-    except Exception as e:
-        logger.error(f"Firebase token verification failed: {e}")
-        return None
-
-
-def get_or_create_user_from_firebase(decoded_token):
-    uid = decoded_token["uid"]
-    email = decoded_token.get("email")
-    name = decoded_token.get("name", "")
-
-    user = User.objects.filter(email=email).first()
-
-    if not user:
-        user = User.objects.create_user(
-            username=email,
-            email=email,
-            name=name,
-        )
-
-    # GUARANTEE FIRESTORE DOC EXISTS FOR EVERY USER
-    ensure_firestore_user_document(uid, user)
-
-    return user
 
 
 def get_user_profile_from_firestore(uid):
@@ -143,7 +139,7 @@ def send_push_notification(token, title, body, data=None):
             token=token,
         )
 
-        return messaging.send(message)
+        return messaging.send(message, app=get_app())
 
     except FirebaseError as e:
         error_str = str(e)
@@ -178,6 +174,4 @@ def get_matches_for_user(uid):
 
 
 def init_firebase():
-    if not firebase_admin._apps:
-        cred = credentials.Certificate(settings.FIREBASE_CREDENTIALS_PATH)
-        firebase_admin.initialize_app(cred)
+    return get_app()

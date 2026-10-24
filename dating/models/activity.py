@@ -19,9 +19,13 @@ class Activity(models.Model):
         ("post_like", "Post Liked"),
         ("post_comment", "Post Comment"),
         ("comment_like", "Comment Liked"),
+        ("match_suggestion", "Match Suggestion"),
+        ("visibility_ending", "Visibility Ending"),
+        ("visibility_ended", "Visibility Ended"),
     )
-    # Shown on the Bond Story updates screen.
     BOND_STORY_ACTIONS = ("post_like", "post_comment", "comment_like")
+    # Everything on the Updates screen (each one is also pushed).
+    UPDATE_ACTIONS = BOND_STORY_ACTIONS + ("match_suggestion", "visibility_ending", "visibility_ended")
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, null=False, blank=False)
     actor = models.ForeignKey(
         User, null=False, on_delete=models.CASCADE, related_name="activities_done"
@@ -71,5 +75,13 @@ class Activity(models.Model):
         if self.action == "comment_like":
             on = metadata.get("post_author_name")
             return f"{actor_name} liked your comment on {on}'s post" if on else f"{actor_name} liked your comment"
+        if self.action == "match_suggestion":
+            suggested = metadata.get("suggested_name")
+            return f"{actor_name} suggested {suggested} for you" if suggested else f"{actor_name} suggested someone for you"
+        if self.action == "visibility_ending":
+            days = max(1, int(metadata.get("days") or 1))
+            return f"Your visibility with {actor_name} ends in {days} day{'s' if days != 1 else ''}. Renew to stay visible."
+        if self.action == "visibility_ended":
+            return f"Your visibility with {actor_name} has ended. Renew to be seen again."
         return self.get_action_display()
     

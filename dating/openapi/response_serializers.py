@@ -156,11 +156,9 @@ class ValidationErrorResponseSerializer(serializers.Serializer):
 
 
 class OAuthLinkAccountRequestSerializer(serializers.Serializer):
-    """Request payload for linking an OAuth social provider to a user account."""
+    """Request payload for linking Google or Apple: the Firebase ID token after sign-in."""
 
-    provider = serializers.ChoiceField(choices=["google", "apple"])
-    access_token = serializers.CharField(required=False)
-    identity_token = serializers.CharField(required=False)
+    firebase_token = serializers.CharField()
 
 
 class OAuthLinkAccountResponseSerializer(serializers.Serializer):

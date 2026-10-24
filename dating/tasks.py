@@ -78,6 +78,73 @@ def notify_user(user_id, title, message, data=None):
     return notification.id
 
 @shared_task
+def push_update(activity_id):
+    """Push an Updates entry (Bond Story, suggestion, visibility) to the
+    recipient's devices.
+
+    The Activity row is the entry itself (listed on Updates), so no
+    Notification row is written. Skips people who turned push off, likes for
+    people who turned like alerts off, and suggestions for people who turned
+    match alerts off. Visibility notices always go (renewing keeps them seen).
+    The data tells the app where a tap goes.
+    """
+    from .integrations.firebase import send_push_notification
+    from .integrations.expo import send_push_notification as expo_send_push_notif
+    from .models import Activity
+    from .services import updates_service
+
+    activity = (
+        Activity.objects.select_related("actor", "recipient")
+        .filter(pk=activity_id, action__in=Activity.UPDATE_ACTIONS)
+        .first()
+    )
+    recipient = activity.recipient if activity else None
+    if not recipient or not recipient.is_active or not recipient.push_notifications_enabled:
+        return 0
+    if activity.action in ("post_like", "comment_like") and not recipient.notify_on_like:
+        return 0
+    if activity.action == "match_suggestion" and not recipient.notify_on_new_match:
+        return 0
+
+    metadata = activity.metadata or {}
+    title = updates_service.push_title(activity.action)
+    body = activity.render_message()
+    data = {
+        "type": "activity",
+        "kind": updates_service.kind_of(activity.action),
+        "action": activity.action,
+        "activity_id": str(activity.id),
+        "post_id": metadata.get("post_id"),
+        "suggestion_id": metadata.get("suggestion_id"),
+        "visibility_id": metadata.get("visibility_id"),
+        "actor_avatar": _activity_avatar(activity.actor),
+    }
+
+    sent = 0
+    for device in DeviceRegistration.objects.filter(user=recipient, is_active=True).only("push_token", "token_type"):
+        try:
+            send = expo_send_push_notif if device.token_type == "expo" else send_push_notification
+            send(token=device.push_token, title=title, body=body, data=data)
+            sent += 1
+        except CircuitBreakerError:
+            logger.error("Push circuit breaker is open, update not sent to user %s", recipient.id)
+            break
+        except Exception as e:
+            logger.error("Update push failed for user %s: %s", recipient.id, e, exc_info=True)
+    return sent
+
+
+def _activity_avatar(actor):
+    """The actor's photo as the app sees it in Updates (refs signed, like the API renderer does)."""
+    from .services import media_storage
+
+    ref = (actor.bondmaker_profile_picture if actor.is_matchmaker else None) or actor.profile_picture
+    if not ref:
+        return None
+    return media_storage.sign_ref(ref) if media_storage.is_ref(ref) else ref
+
+
+@shared_task
 def send_otp_email(email, otp, user_name: str = "there", subject: str = "Verify your email"):
     html_body = render_to_string("emails/otp_verification.html", {"user_name": user_name, "otp_code": list(str(otp))})
     plain_text = (
@@ -166,6 +233,50 @@ def send_password_reset_email(email, otp, user_name: str = "there", ip_address: 
     except Exception as e:
         logger.error("Failed to send password reset email to %s: %s", email, e, exc_info=True)
         raise
+
+SECURITY_NOTICES = {
+    "password_changed": (
+        "Your Bondah password was changed",
+        "Your password was just changed",
+        "Your Bondah password was changed and every other device was signed out.",
+    ),
+    "password_reset": (
+        "Your Bondah password was reset",
+        "Your password was just reset",
+        "Your Bondah password was reset with a code sent to this address, and every device was signed out.",
+    ),
+    "email_change_requested": (
+        "Someone asked to change your Bondah email",
+        "An email change was requested",
+        "Someone signed in to your Bondah account asked to change its email to {other_email}. It only changes once the code sent to that address is entered.",
+    ),
+    "email_changed": (
+        "Your Bondah email was changed",
+        "Your email address was changed",
+        "The email on your Bondah account was changed to {other_email}. This address will no longer sign in.",
+    ),
+}
+
+
+@shared_task
+def send_security_notice_email(email, kind, user_name: str = "there", other_email: str = ""):
+    """Tells the account owner about a password or email change."""
+    subject, heading, body = SECURITY_NOTICES[kind]
+    body = body.format(other_email=other_email)
+    footer = "If this wasn't you, reset your password from the Bondah sign-in screen straight away and contact support@bondah.org."
+    html_body = render_to_string(
+        "emails/security_notice.html",
+        {"user_name": user_name, "heading": heading, "body": body, "footer": footer},
+    )
+    plain_text = f"Hello {user_name},\n\n{body}\n\n{footer}"
+    try:
+        send_email(recipient_email=email, subject=subject, html_content=html_body, plain_text=plain_text)
+    except CircuitBreakerError:
+        logger.error("Email circuit breaker is open, security notice not sent to %s", email)
+    except Exception as e:
+        logger.error("Failed to send security notice to %s: %s", email, e, exc_info=True)
+        raise
+
 
 @shared_task
 def run_delete_underage_accounts():
