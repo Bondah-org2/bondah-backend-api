@@ -64,6 +64,14 @@ def reset_client():
 # ---------------------------------------------------------------------------
 
 
+class RawRef(str):
+    """
+    A reference the client must receive as is, not as a signed link: the
+    `ref` an upload hands back to be sent in the field being set. The
+    renderer leaves these alone.
+    """
+
+
 def is_ref(value):
     return isinstance(value, str) and value.startswith(REF_PREFIX)
 

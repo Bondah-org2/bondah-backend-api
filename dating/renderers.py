@@ -8,6 +8,8 @@ def sign_media_refs(data):
     Return a copy of `data` with every ``r2://`` reference replaced by a
     short-lived signed URL. Legacy URLs and all other values pass through.
     """
+    if isinstance(data, media_storage.RawRef):
+        return str(data)
     if isinstance(data, str):
         return media_storage.sign_ref(data) if media_storage.is_ref(data) else data
     if isinstance(data, dict):

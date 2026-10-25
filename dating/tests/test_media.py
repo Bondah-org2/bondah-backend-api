@@ -297,6 +297,19 @@ class UploadApiTests(MediaTestMixin, APITestCase):
 class ProfileMediaTests(MediaTestMixin, APITestCase):
     url = "/api/v1/auth/profile/"
 
+    def test_completed_upload_returns_raw_ref_and_signed_preview(self):
+        created = self.start_upload(self.alice, "profile_picture", "image/jpeg", JPEG)
+        upload = MediaUpload.objects.get(pk=created.data["upload_id"])
+        self.r2.put(upload.object_key, JPEG, "image/jpeg")
+        done = self.client.post(
+            reverse("media-upload-complete", kwargs={"upload_id": upload.pk})
+        ).json()
+        self.assertEqual(done["ref"], upload.ref)
+        self.assertTrue(done["url"].startswith("https://r2.test/get/profile/"))
+        # What the app does next: send the returned ref in the field
+        response = self.client.patch(self.url, {"profile_picture": done["ref"]}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
     def test_profile_picture_ref_is_stored_signed_and_attached(self):
         ref = self.upload(self.alice, "profile_picture")
         response = self.client.patch(self.url, {"profile_picture": ref}, format="json")

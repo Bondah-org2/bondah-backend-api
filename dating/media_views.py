@@ -71,8 +71,9 @@ def _result(upload):
     return {
         "upload_id": str(upload.pk),
         "status": upload.status,
-        # Left as a reference: the renderer turns it into a signed link
-        "ref": upload.ref,
+        # The value to send in the field being set; stays a reference
+        "ref": media_storage.RawRef(upload.ref),
+        # For previewing the file: the renderer turns it into a signed link
         "url": upload.ref,
         "content_type": upload.content_type,
         "size": upload.size,
