@@ -4,6 +4,7 @@ The catalog (VirtualGift) is never modified here. Each send creates its own
 GiftTransaction, paid for through the coin ledger in the same transaction.
 """
 
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
@@ -13,6 +14,22 @@ from ..models import GiftTransaction, PlatformSettings, User, UserMatch, Virtual
 from . import wallet_service
 
 MAX_GIFT_QUANTITY = 99
+
+_CATALOG_VERSION_KEY = "gift_catalog:version"
+
+
+def catalog_cache_key(base_url: str) -> str:
+    """Cache key for the serialized catalog, changed by invalidate_catalog_cache()."""
+    version = cache.get_or_set(_CATALOG_VERSION_KEY, 1, timeout=None)
+    return f"gift_catalog:{version}:{base_url}"
+
+
+def invalidate_catalog_cache() -> None:
+    """Called whenever a gift or category changes (see signals)."""
+    try:
+        cache.incr(_CATALOG_VERSION_KEY)
+    except ValueError:
+        cache.set(_CATALOG_VERSION_KEY, 1, timeout=None)
 
 
 def _is_blocked(user_a, user_b) -> bool:

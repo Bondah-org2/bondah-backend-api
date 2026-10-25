@@ -146,6 +146,7 @@ from .views import (
     MyWalletView,
     MyLedgerView,
     # Virtual Gifting Views (NEW FROM FIGMA)
+    GiftCatalogView,
     GiftCategoryListView,
     VirtualGiftListView,
     VirtualGiftDetailView,
@@ -196,6 +197,9 @@ from .views import (
     AdminClearWalletFlagView,
     AdminFlaggedWalletListView,
     AdminPlatformSettingsView,
+    AdminGiftCategoryListView,
+    AdminGiftDetailView,
+    AdminGiftListCreateView,
     AdminRevenueCatEventDetailView,
     AdminRevenueCatEventListView,
     AdminRevenueCatEventReprocessView,
@@ -426,6 +430,9 @@ urlpatterns = [
     path("admin/finance/store-events/<int:pk>/", AdminRevenueCatEventDetailView.as_view(), name="admin-store-event-detail"),
     path("admin/finance/store-events/<int:pk>/reprocess/", AdminRevenueCatEventReprocessView.as_view(), name="admin-store-event-reprocess"),
     path("admin/settings/platform/", AdminPlatformSettingsView.as_view(), name="admin-platform-settings"),
+    path("admin/gifts/", AdminGiftListCreateView.as_view(), name="admin-gifts"),
+    path("admin/gifts/categories/", AdminGiftCategoryListView.as_view(), name="admin-gift-categories"),
+    path("admin/gifts/<int:pk>/", AdminGiftDetailView.as_view(), name="admin-gift-detail"),
     path("admin/finance/subscriptions/", AdminSubscriptionListView.as_view(), name="admin-subscriptions"),
     path("swipes/quota/", SwipeQuotaView.as_view(), name="swipe-quota"),
     path("users/interact/undo/", UndoSwipeView.as_view(), name="undo-swipe"),
@@ -752,6 +759,7 @@ urlpatterns = [
     path("bondcoin/transactions/", MyLedgerView.as_view(), name="bondcoin-transactions"),
 
     # Virtual Gifting Endpoints (NEW FROM FIGMA)
+    path("gifts/catalog/", GiftCatalogView.as_view(), name="gift-catalog"),
     path("gifts/categories/", GiftCategoryListView.as_view(), name="gift-categories"),
     path("gifts/", VirtualGiftListView.as_view(), name="virtual-gifts"),
     path(

@@ -317,6 +317,7 @@ class GiftTests(APITestCase):
     def test_insufficient_coins(self):
         response = self.send(quantity=11)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["code"], "insufficient_coins")
         self.assertEqual(GiftTransaction.objects.count(), 0)
 
     def test_convert_uses_admin_percent_and_only_once(self):

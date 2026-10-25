@@ -122,7 +122,7 @@ class ReceivedGiftSerializer(serializers.ModelSerializer):
     sender_id = serializers.IntegerField(source="sender.id", read_only=True)
     sender_name = serializers.CharField(source="sender.name", read_only=True)
     gift_name = serializers.CharField(source="gift.name", read_only=True)
-    gift_icon = serializers.URLField(source="gift.icon_url", read_only=True)
+    gift_icon = serializers.SerializerMethodField()
     # What converting it would give now (same formula as gift_service).
     coins_if_converted = serializers.SerializerMethodField()
 
@@ -144,6 +144,9 @@ class ReceivedGiftSerializer(serializers.ModelSerializer):
             "created_at",
         ]
         read_only_fields = fields
+
+    def get_gift_icon(self, obj) -> str | None:
+        return gift_icon_url(obj.gift, self.context.get("request"))
 
     def get_coins_if_converted(self, obj) -> int | None:
         if obj.converted_at is not None:

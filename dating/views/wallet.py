@@ -2,11 +2,14 @@ from rest_framework.response import Response
 from rest_framework import status
 from rest_framework import generics
 from rest_framework.pagination import CursorPagination
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
-from ..models import BondcoinPackage, GiftTransaction, Wallet, WalletTransaction, VirtualGift
+from django.db.models import Prefetch
+from ..models import BondcoinPackage, GiftCategory, GiftTransaction, Wallet, WalletTransaction, VirtualGift
 from django.contrib.auth import get_user_model
-from ..serializers import WalletTransactionSerializer, WalletSerializer, SendGiftSerializer, ConvertGiftSerializer, BondcoinPackageSerializer, ReceivedGiftSerializer, VirtualGiftSerializer
-from ..services.gift_service import send_gift, convert_gift_to_coins
+from ..serializers import WalletTransactionSerializer, WalletSerializer, SendGiftSerializer, ConvertGiftSerializer, BondcoinPackageSerializer, ReceivedGiftSerializer, VirtualGiftSerializer, GiftCatalogCategorySerializer
+from ..services.gift_service import catalog_cache_key, send_gift, convert_gift_to_coins
+from ..services.wallet_service import InsufficientFunds
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from drf_spectacular.utils import extend_schema
 
@@ -72,7 +75,7 @@ class VirtualGiftListView(generics.ListAPIView):
     def get_queryset(self):
         from ..models import VirtualGift
 
-        queryset = VirtualGift.objects.filter(is_active=True)
+        queryset = VirtualGift.objects.filter(is_active=True).select_related("category")
 
         category_id = self.request.query_params.get("category")
         if category_id:
@@ -92,7 +95,47 @@ class VirtualGiftDetailView(generics.RetrieveAPIView):
     serializer_class = VirtualGiftSerializer
 
     def get_queryset(self):
-        return VirtualGift.objects.filter(is_active=True)
+        return VirtualGift.objects.filter(is_active=True).select_related("category")
+
+
+GIFT_CATALOG_CACHE_SECONDS = 600
+
+
+@extend_schema(
+    tags=["Gifts"],
+    responses=GiftCatalogCategorySerializer(many=True),
+    description=(
+        "Everything the gift sheet needs in one call: the active categories in "
+        "tab order, each with its active gifts in display order. `icon_url` is "
+        "a signed link that expires after about an hour, or null when the gift "
+        "has no image yet."
+    ),
+)
+class GiftCatalogView(generics.GenericAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = GiftCatalogCategorySerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        active_gifts = VirtualGift.objects.filter(is_active=True).order_by(
+            "sort_order", "cost_bondcoins", "id"
+        )
+        return (
+            GiftCategory.objects.filter(is_active=True)
+            .prefetch_related(Prefetch("gifts", queryset=active_gifts, to_attr="active_gifts"))
+            .order_by("sort_order", "id")
+        )
+
+    def get(self, request, *args, **kwargs):
+        # Cached before rendering: r2:// refs are still unsigned here, and the
+        # renderer signs them fresh on every response. Bundled image links are
+        # absolute, so the key includes the host they were built for.
+        key = catalog_cache_key(request.build_absolute_uri("/"))
+        data = cache.get(key)
+        if data is None:
+            data = self.get_serializer(self.get_queryset(), many=True).data
+            cache.set(key, data, GIFT_CATALOG_CACHE_SECONDS)
+        return Response(data)
 
 
 def _error_message(exc: ValidationError) -> str:
@@ -122,6 +165,13 @@ class SendGiftView(generics.GenericAPIView):
                 context_type=data["context_type"],
                 context_id=data.get("context_id"),
                 message=data.get("message", ""),
+            )
+        except InsufficientFunds:
+            # Caught before ValidationError (its parent): the app shows the
+            # "Not enough BondCoin" step for this code.
+            return Response(
+                {"detail": "Not enough coins to send this gift.", "code": "insufficient_coins"},
+                status=status.HTTP_400_BAD_REQUEST,
             )
         except ValidationError as exc:
             return Response({"detail": _error_message(exc)}, status=status.HTTP_400_BAD_REQUEST)

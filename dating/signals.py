@@ -8,6 +8,8 @@ from .models import (
     Visibility,
     Chat,
     ChatParticipant,
+    GiftCategory,
+    VirtualGift,
     Message,
     UserMatch,
     Wallet,
@@ -234,3 +236,13 @@ def create_chat_participant_rows(sender, instance, action, reverse, pk_set, **kw
     else:
         rows = [ChatParticipant(chat_id=instance.pk, user_id=pk) for pk in pk_set]
     ChatParticipant.objects.bulk_create(rows, ignore_conflicts=True)
+
+
+@receiver(post_save, sender=VirtualGift)
+@receiver(post_delete, sender=VirtualGift)
+@receiver(post_save, sender=GiftCategory)
+@receiver(post_delete, sender=GiftCategory)
+def invalidate_gift_catalog(sender, **kwargs):
+    from .services.gift_service import invalidate_catalog_cache
+
+    transaction.on_commit(invalidate_catalog_cache)

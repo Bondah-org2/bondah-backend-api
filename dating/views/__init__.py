@@ -133,6 +133,7 @@ from .wallet import (  # noqa: F401
     BondcoinPackageListView,
     ConvertGiftView,
     ReceivedGiftListView,
+    GiftCatalogView,
     GiftCategoryListView,
     MyLedgerView,
     MyWalletView,
@@ -204,6 +205,11 @@ from .matching import (  # noqa: F401
     UserSwipeDeckView,
 )
 from .webhooks import RevenueCatWebhookView  # noqa: F401
+from .admin_gifts import (  # noqa: F401
+    AdminGiftCategoryListView,
+    AdminGiftDetailView,
+    AdminGiftListCreateView,
+)
 from .admin_finance import (  # noqa: F401
     AdminClearWalletFlagView,
     AdminFlaggedWalletListView,

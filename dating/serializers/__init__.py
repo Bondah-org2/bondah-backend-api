@@ -165,7 +165,10 @@ from .subscriptions import (  # noqa: F401
 )
 from .wallet import (  # noqa: F401
     BondcoinPackageSerializer,
+    AdminGiftSerializer,
     ConvertGiftSerializer,
+    GiftCatalogCategorySerializer,
+    GiftCatalogItemSerializer,
     GiftCategorySerializer,
     GiftTransactionCreateSerializer,
     GiftTransactionSerializer,
