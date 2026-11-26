@@ -1,9 +1,23 @@
 # Production stack for a single VPS.
-#   docker compose up -d --build
+#   docker compose up -d --build --remove-orphans
 # The API listens on 127.0.0.1:8000; nginx on the host terminates TLS and
 # proxies to it (see deploy/nginx/bondah.conf and docs/deployment.md).
+#
+# Every service has a hard RAM cap (mem_limit). memswap_limit equals it, so
+# containers can't spill into swap; host swap is only an emergency buffer.
+# Caps total ~1.7 GB, sized for a 2 GB server with Postgres on the same box.
+# Override the *_MEM_LIMIT values in .env on a bigger server.
+
+# Small disks fill up fast; a full disk stops Postgres.
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
 
 x-app: &app
+  <<: *logging
   build: .
   env_file: .env
   environment:
@@ -21,6 +35,8 @@ services:
   web:
     <<: *app
     command: web
+    mem_limit: ${WEB_MEM_LIMIT:-512m}
+    memswap_limit: ${WEB_MEM_LIMIT:-512m}
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
@@ -29,21 +45,46 @@ services:
       timeout: 5s
       retries: 3
 
+  # The only Celery worker: one task at a time (CELERY_CONCURRENCY, default 1),
+  # with the beat scheduler embedded. Never `--scale` it, or scheduled tasks
+  # would run once per copy.
   worker:
     <<: *app
     command: worker
-
-  beat:
-    <<: *app
-    command: beat
+    mem_limit: ${WORKER_MEM_LIMIT:-448m}
+    memswap_limit: ${WORKER_MEM_LIMIT:-448m}
 
   db:
+    <<: *logging
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-bondah}
       POSTGRES_USER: ${POSTGRES_USER:-bondah}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    # Sized for a 512 MB container. Scale shared_buffers to ~25% and
+    # effective_cache_size to ~75% of DB_MEM_LIMIT if you raise it.
+    command:
+      - postgres
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS:-40}
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-128MB}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-384MB}
+      - -c
+      - work_mem=${PG_WORK_MEM:-4MB}
+      - -c
+      - maintenance_work_mem=${PG_MAINTENANCE_WORK_MEM:-64MB}
+      - -c
+      - autovacuum_max_workers=2
+      - -c
+      - autovacuum_work_mem=32MB
+      - -c
+      - max_parallel_workers_per_gather=0
+    shm_size: 256m
+    mem_limit: ${DB_MEM_LIMIT:-512m}
+    memswap_limit: ${DB_MEM_LIMIT:-512m}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -53,9 +94,22 @@ services:
       retries: 5
 
   redis:
+    <<: *logging
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    # Redis is both the cache and the Celery broker. volatile-lru only evicts
+    # keys with a TTL (cache entries, task results), never queued tasks.
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - ${REDIS_MAXMEMORY:-128mb}
+      - --maxmemory-policy
+      - volatile-lru
+    # Headroom above maxmemory for AOF rewrites and client buffers.
+    mem_limit: ${REDIS_MEM_LIMIT:-256m}
+    memswap_limit: ${REDIS_MEM_LIMIT:-256m}
     volumes:
       - redis_data:/data
     healthcheck:

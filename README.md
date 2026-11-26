@@ -27,8 +27,7 @@ bondah-backend-api/
 ├── requirements/           base.txt (prod) · dev.txt
 ├── Dockerfile · docker-compose.yml · docker/entrypoint.sh
 ├── deploy/nginx/           Host nginx config for the VPS
-├── docs/                   api/ · guides/ · deployment.md · archive/
-└── archive/                Old one-off scripts, SQL patches and Railway files (not used)
+└── docs/                   api/ · guides/ · deployment.md · archive/
 ```
 
 `dating/views/__init__.py` and `dating/serializers/__init__.py` re-export everything, so `from dating.views import X` keeps working.
@@ -67,7 +66,7 @@ The test settings need no Redis or external services.
 
 ## Deployment
 
-Production runs on a VPS with Docker Compose (web, Celery worker, Celery beat, Postgres, Redis) behind nginx. See [docs/deployment.md](docs/deployment.md).
+Production runs on a VPS with Docker Compose (web, Celery worker with embedded beat, Postgres, Redis) behind nginx. See [docs/deployment.md](docs/deployment.md).
 
 ## Settings
 
