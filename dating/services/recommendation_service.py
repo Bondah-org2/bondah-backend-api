@@ -150,10 +150,12 @@ def _score(seeker, other, wanted, seeker_hobbies) -> Recommendation:
 def recommend(seeker, limit: int = RESULT_SIZE) -> list[Recommendation]:
     pool = list(
         candidates(seeker)
+        .select_related("verification_status")
         .only(
             "id", "name", "gender", "bio", "profile_picture", "date_of_birth", "traits",
             "hobbies", "interests", "dating_type", "preferred_gender", "religion",
             "age_range_min", "age_range_max", "last_seen",
+            "verification_status__verified_badge",
         )
         .order_by("-last_seen", "-id")[:CANDIDATE_POOL]
     )

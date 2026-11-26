@@ -7,6 +7,13 @@ from ..pagination import BondmakerPagination, BondmakerPublicPagination, Pending
 from django.db.models import F
 from ..models import UserMatch, BondmakerSubscription, Specialisation
 from ..services.health_service import HIDDEN_TIERS
+from ..services import feed_service
+from django.db.models import Prefetch
+
+# Bond Story posts read per bondmaker for the search result photo strip.
+RECENT_PHOTO_POSTS = 4
+# Bondmaker genders a seeker can filter by.
+GENDER_FILTERS = {"male", "female"}
 from django.contrib.auth import get_user_model
 from rest_framework import filters
 from ..serializers import UserProfileDetailSerializer, PublicBondmakerProfileSerializer, BondmakerSubscriptionSerializer, SubscribeBondmakerSerializer, PendingMatchUserSerializer, BondmakerProfileUpdateSerializer, BondmakerSpecialisationSerializer, BondmakerSearchListSerializer, SpecialisationCategorySerializer, BondmakerDashboardSerializer, BondmakerAnalyticsSerializer, MatchedUserSerializer, SubscribeSerializer
@@ -21,7 +28,7 @@ from ..services.analytics_constants import DEFAULT_PERIOD_DAYS
 from ..services.analytics import BondmakerAnalyticsService
 from ..services.dashboard import BondmakerDashboardService
 from rest_framework.exceptions import PermissionDenied
-from django.db.models import Count
+from django.db.models import BooleanField, Count, Value
 
 User = get_user_model()
 
@@ -59,7 +66,31 @@ class BondmakerProfileDetailView(generics.RetrieveAPIView):
             name="search",
             type=OpenApiTypes.STR,
             location=OpenApiParameter.QUERY,
-            description="Search by username, location, city or state",
+            description="Search by name, username, location, city, state or specialisation",
+        ),
+        OpenApiParameter(
+            name="with_photos",
+            type=OpenApiTypes.BOOL,
+            location=OpenApiParameter.QUERY,
+            description="Include each bondmaker's latest Bond Story photos in recent_photos",
+        ),
+        OpenApiParameter(
+            name="gender",
+            type=OpenApiTypes.STR,
+            location=OpenApiParameter.QUERY,
+            description="Only bondmakers of this gender: male or female",
+        ),
+        OpenApiParameter(
+            name="same_country",
+            type=OpenApiTypes.BOOL,
+            location=OpenApiParameter.QUERY,
+            description="Only bondmakers in the seeker's country",
+        ),
+        OpenApiParameter(
+            name="ordering",
+            type=OpenApiTypes.STR,
+            location=OpenApiParameter.QUERY,
+            description="popular (most accepted matches) or newest; default is recommended",
         ),
     ]
 )
@@ -87,12 +118,17 @@ class PublicBondmakerListView(generics.ListAPIView):
             .prefetch_related("document_verifications", "specialisations")
         )
 
-        # Accepted matches (popularity)
+        # Accepted matches (popularity). distinct=True because the
+        # document_verifications join above can repeat a bondmaker's rows.
+        # Every row here passed the approved + authentic document check, so
+        # each one is verified.
         qs = qs.annotate(
             accepted_match_count=Count(
                 "received_requests",
                 filter=Q(received_requests__status="accepted"),
-            )
+                distinct=True,
+            ),
+            verified=Value(True, output_field=BooleanField()),
         )
 
         # =========================
@@ -134,13 +170,55 @@ class PublicBondmakerListView(generics.ListAPIView):
         # =========================
         # SEARCH (applies to both cases)
         # =========================
-        search = self.request.query_params.get("search")
+        search = (self.request.query_params.get("search") or "").strip()[:100]
         if search:
+            # Name, handle, place or interest. Interests match the category
+            # key or its label ("lgbt", "Lavender Marriage").
+            needle = search.lower()
+            interests = [
+                choice.value
+                for choice in Specialisation.Category
+                if needle in choice.value or needle in choice.label.lower()
+            ]
             qs = qs.filter(
+                Q(name__icontains=search) |
                 Q(username__icontains=search) |
                 Q(location__icontains=search) |
                 Q(city__icontains=search) |
-                Q(state__icontains=search)
+                Q(state__icontains=search) |
+                Q(specialisations__category__in=interests)
+            ).distinct()
+
+        # =========================
+        # FILTERS (search screen filter sheet)
+        # =========================
+        params = self.request.query_params
+        gender = params.get("gender")
+        if gender in GENDER_FILTERS:
+            qs = qs.filter(gender=gender)
+
+        if params.get("same_country") in ("1", "true"):
+            # No country on the seeker's profile means nobody can match.
+            qs = qs.filter(country__iexact=user.country) if user.country else qs.none()
+
+        ordering = params.get("ordering")
+        if ordering == "popular":
+            qs = qs.order_by("-accepted_match_count", "-id")
+        elif ordering == "newest":
+            qs = qs.order_by("-date_joined", "-id")
+
+        # Search results show each bondmaker's latest Bond Story photos.
+        # One extra query per page: a per-author window over visible posts.
+        if self.request.query_params.get("with_photos") in ("1", "true"):
+            qs = qs.prefetch_related(
+                Prefetch(
+                    "posts",
+                    queryset=feed_service.visible_posts(user)
+                    .exclude(image_urls=[])
+                    .only("id", "author_id", "image_urls", "created_at")
+                    .order_by("-created_at")[:RECENT_PHOTO_POSTS],
+                    to_attr="recent_photo_posts",
+                )
             )
 
         return qs

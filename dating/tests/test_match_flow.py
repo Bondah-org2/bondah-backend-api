@@ -176,3 +176,70 @@ class SentLikesTests(MatchFixture):
         # Other users never see this seeker's likes.
         self.client.force_authenticate(user=self.client_user)
         self.assertEqual(self.client.get(reverse("sent-likes")).data["count"], 0)
+
+
+@override_settings(**TEST_OVERRIDES)
+@patch("dating.services.match_service.notify_user.delay")
+class ExitMatchTests(MatchFixture):
+    """A seeker ends the match: cancelled, and the chat leaves every inbox."""
+
+    def open_chat(self):
+        match_request = self.like()
+        response = self.act(match_request, "accepted")
+        return match_request, Chat.objects.get(id=response.data["chat_id"])
+
+    def exit(self, user, chat_id):
+        self.client.force_authenticate(user=user)
+        return self.client.post(reverse("chat-exit-match", kwargs={"chat_id": chat_id}))
+
+    def inbox_ids(self, user):
+        self.client.force_authenticate(user=user)
+        return [row["id"] for row in self.client.get(reverse("chat-list")).data["results"]]
+
+    def test_exit_cancels_the_match_and_hides_the_chat_for_all_three(self, notify):
+        match_request, chat = self.open_chat()
+        response = self.exit(self.client_user, chat.id)
+        self.assertEqual(response.status_code, 200)
+
+        chat.refresh_from_db()
+        match_request.user_match.refresh_from_db()
+        self.assertFalse(chat.is_active)
+        self.assertEqual(match_request.user_match.status, "cancelled")
+        for user in (self.seeker, self.client_user, self.bondmaker):
+            self.assertNotIn(chat.id, self.inbox_ids(user))
+
+    def test_the_others_are_told_through_sync_and_cannot_send(self, notify):
+        _, chat = self.open_chat()
+        self.exit(self.seeker, chat.id)
+
+        self.client.force_authenticate(user=self.client_user)
+        sync = self.client.get(reverse("chat-sync", kwargs={"chat_id": chat.id}), {"after_seq": 0})
+        self.assertEqual(sync.status_code, 200)
+        self.assertFalse(sync.data["chat_active"])
+        send = self.client.post(
+            reverse("chat-send", kwargs={"chat_id": chat.id}),
+            {"message_type": "text", "content": "hello?", "client_message_id": "8d4c1e9a-3f2b-4c7d-9e1a-2b3c4d5e6f70"},
+            format="json",
+        )
+        self.assertEqual(send.status_code, 404)
+
+    def test_exit_is_safe_to_repeat(self, notify):
+        _, chat = self.open_chat()
+        self.assertEqual(self.exit(self.seeker, chat.id).status_code, 200)
+        self.assertEqual(self.exit(self.seeker, chat.id).status_code, 200)
+
+    def test_bondmaker_and_strangers_cannot_exit(self, notify):
+        _, chat = self.open_chat()
+        self.assertEqual(self.exit(self.bondmaker, chat.id).status_code, 403)
+        stranger = make_user("x@example.com", "Yaw")
+        self.assertEqual(self.exit(stranger, chat.id).status_code, 404)
+        chat.refresh_from_db()
+        self.assertTrue(chat.is_active)
+
+    def test_an_exited_match_cannot_be_marked_successful(self, notify):
+        match_request, chat = self.open_chat()
+        self.exit(self.seeker, chat.id)
+        response = self.act(match_request, "mark_successful")
+        self.assertEqual(response.status_code, 404)
+        match_request.user_match.refresh_from_db()
+        self.assertEqual(match_request.user_match.status, "cancelled")

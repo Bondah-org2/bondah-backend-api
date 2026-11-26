@@ -691,6 +691,10 @@ class EmailVerification(models.Model):
     verified_at = models.DateTimeField(blank=True, null=True)
     # Wrong codes entered; the code stops working after MAX_ATTEMPTS
     failed_attempts = models.PositiveSmallIntegerField(default=0)
+    # Resend cooldown, the wait after a lock, and the hourly send cap (registration_service)
+    last_sent_at = models.DateTimeField(null=True, blank=True)
+    last_failed_at = models.DateTimeField(null=True, blank=True)
+    send_count = models.PositiveSmallIntegerField(default=1)
     temp_password = models.CharField(max_length=128, null=True, blank=True)
     registration_token = models.UUIDField(
         default=uuid.uuid4, editable=False
@@ -741,6 +745,10 @@ class EmailVerification(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["email", "is_used", "-created_at"], name="emailverif_email_live_idx"),
+            models.Index(fields=["registration_token"], name="emailverif_token_idx"),
+        ]
 
 
 class PhoneVerification(models.Model):

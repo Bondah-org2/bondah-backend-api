@@ -80,7 +80,7 @@ class NotifyUserTaskTests(TestCase):
             name="Notify User",
         )
 
-    @patch("dating.tasks.expo_send_push_notif")
+    @patch("dating.integrations.expo.send_push_notification")
     def test_notify_user_expo_token(self, mock_expo):
         """Task sends via Expo for expo token_type."""
         DeviceRegistration.objects.create(
@@ -101,7 +101,7 @@ class NotifyUserTaskTests(TestCase):
             data={},
         )
 
-    @patch("dating.tasks.send_push_notification")
+    @patch("dating.integrations.firebase.send_push_notification")
     def test_notify_user_fcm_token(self, mock_fcm):
         """Task sends via FCM for fcm token_type."""
         DeviceRegistration.objects.create(
@@ -131,7 +131,7 @@ class NotifyUserTaskTests(TestCase):
         self.assertEqual(notification.title, "Test Title")
         self.assertEqual(notification.message, "Test Body")
 
-    @patch("dating.tasks.expo_send_push_notif")
+    @patch("dating.integrations.expo.send_push_notification")
     def test_notify_user_skips_inactive_devices(self, mock_expo):
         """Task does not send to inactive device tokens."""
         DeviceRegistration.objects.create(

@@ -138,7 +138,7 @@ class SuggestedMatchView(generics.ListAPIView):
 
     def get_queryset(self):
         qs = SuggestedMatch.objects.filter(user=self.request.user).select_related(
-            "suggested_user", "bondmaker", "user",
+            "suggested_user__verification_status", "bondmaker", "user",
             "match_request__bondmaker", "match_request__user_match__chat",
         )
         wanted = self.request.query_params.get("status", "pending")

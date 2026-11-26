@@ -29,7 +29,7 @@ from ..serializers import (
     MessageSerializer,
     TypingSerializer,
 )
-from ..services import chat_service, presence
+from ..services import chat_service, match_service, presence
 from ..tasks import send_chat_message_push
 
 chat_logger = logging.getLogger("dating.chat")
@@ -305,6 +305,8 @@ class ChatSyncView(APIView):
                 "has_more": has_more,
                 "next_after_seq": events[-1].change_seq if events else head,
                 "cleared_before_seq": cleared_before_seq,
+                # False once the match was exited: the app closes the chat
+                "chat_active": chat.is_active,
                 "receipts": chat_service.get_receipts(chat, request.user),
                 "typing_user_ids": presence.typing_user_ids(chat.id, other_ids),
                 "presence": {
@@ -414,6 +416,33 @@ class ChatClearView(APIView):
         chat = _member_chat_or_404(request.user, chat_id)
         cleared_before_seq = chat_service.clear_for_user(chat, request.user)
         return Response({"chat_id": chat.id, "cleared_before_seq": cleared_before_seq})
+
+
+@extend_schema(
+    tags=["Chat"],
+    request=None,
+    responses={200: OpenApiTypes.OBJECT, 403: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
+    description=(
+        "A love seeker ends their match: the match is cancelled and the chat is "
+        "closed and removed from all three members' inboxes. Safe to repeat."
+    ),
+)
+class ChatExitMatchView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, chat_id):
+        try:
+            ended = match_service.exit_match(chat_id=chat_id, user=request.user)
+        except Chat.DoesNotExist:
+            return Response({"detail": "Chat not found."}, status=status.HTTP_404_NOT_FOUND)
+        except match_service.NotAMatchMember:
+            return Response(
+                {"detail": "Only the people in this match can exit it.", "code": "not_match_member"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if ended:
+            chat_logger.info("User %s exited the match in chat %s", request.user.id, chat_id)
+        return Response({"chat_id": chat_id, "chat_active": False})
 
 
 @extend_schema(

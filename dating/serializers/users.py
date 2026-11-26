@@ -10,6 +10,38 @@ from ..models.username import clean_and_validate_username
 from ..media_refs import MediaRefsMixin
 
 
+def has_verified_badge(user) -> bool:
+    """The verified badge, earned through liveness verification. A missing
+    verification row means not verified (select_related it to avoid a query)."""
+    status_row = getattr(user, "verification_status", None)
+    return bool(status_row and status_row.verified_badge)
+
+
+class PublicSeekerProfileSerializer(serializers.ModelSerializer):
+    """A love seeker's profile as another seeker sees it. No contact details
+    (email, phone) and no account settings."""
+
+    is_verified = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = [
+            "id", "name", "username", "gender", "age", "location", "bio",
+            "profile_picture", "profile_gallery", "education_level", "height",
+            "zodiac_sign", "languages", "relationship_status", "smoking_preference",
+            "drinking_preference", "pet_preference", "exercise_frequency", "have_kids",
+            "personality_type", "love_language", "communication_style", "hobbies",
+            "interests", "marriage_plans", "no_of_kids", "future_kids",
+            "religion_importance", "religion", "dating_type", "open_to_long_distance",
+            "looking_for", "is_verified",
+        ]
+        read_only_fields = fields
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_is_verified(self, obj) -> bool:
+        return has_verified_badge(obj)
+
+
 class UserSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, required=False)
 
@@ -433,6 +465,7 @@ class UserProfileDetailSerializer(MediaRefsMixin, serializers.ModelSerializer):
         source="get_profile_completion_percentage", read_only=True
     )
     selected_role = serializers.SerializerMethodField()
+    is_verified = serializers.SerializerMethodField()
     age = serializers.ReadOnlyField()
     languages = serializers.ListField(child=serializers.CharField())
     hobbies = serializers.ListField(child=serializers.CharField())
@@ -514,6 +547,7 @@ class UserProfileDetailSerializer(MediaRefsMixin, serializers.ModelSerializer):
             "company_name",
             "deal_breaker",
             "speciality",
+            "is_verified",
             # "visibility_status",
             # "visibility_choice",
         ]
@@ -583,6 +617,11 @@ class UserProfileDetailSerializer(MediaRefsMixin, serializers.ModelSerializer):
     def get_selected_role(self, obj):
         role_selection = getattr(obj, "role_selection", None)
         return role_selection.selected_role if role_selection else None
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_is_verified(self, obj) -> bool:
+        """The verified badge, earned through liveness verification."""
+        return has_verified_badge(obj)
 
     def validate_phone_number(self, value):
         if not value.isdigit():

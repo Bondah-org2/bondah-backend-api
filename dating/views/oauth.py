@@ -5,10 +5,17 @@ The app signs in with Google or Apple using the Firebase SDK and sends the
 Firebase ID token here. The account itself lives in Postgres; see
 services/auth_service.py for how people are matched to accounts.
 
-The old direct Google/Apple endpoints are in archive/legacy-code/.
+The old direct Google/Apple endpoints were removed.
 """
 
+import json
+from urllib.parse import urlencode
+
+from django.http import HttpResponse
+from django.template.loader import render_to_string
 from django.utils.decorators import method_decorator
+from django.views import View
+from django.views.decorators.csrf import csrf_exempt
 from django_ratelimit.decorators import ratelimit
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, status
@@ -153,3 +160,54 @@ class SocialAccountsListView(generics.ListAPIView):
                 "has_password": request.user.has_usable_password(),
             }
         )
+
+
+# Where Apple's web sign-in hands back to the app (Android has no native Apple sheet)
+APPLE_APP_RETURN_URL = "bondah://apple-auth"
+# Only what the app needs; Apple's one-time code is never forwarded
+APPLE_FORWARDED_FIELDS = ("id_token", "state", "error")
+APPLE_STATE_MAX = 128
+APPLE_TOKEN_MAX = 4096
+
+
+def _apple_name(raw_user: str) -> str:
+    """Apple posts the name (first sign-in only) as JSON in the `user` field."""
+    try:
+        name = json.loads(raw_user).get("name") or {}
+    except (TypeError, ValueError, AttributeError):
+        return ""
+    parts = [name.get("firstName"), name.get("lastName")]
+    return " ".join(str(p).strip() for p in parts if isinstance(p, str) and p.strip())[:100]
+
+
+@method_decorator(csrf_exempt, name="dispatch")
+@method_decorator(ratelimit(key="ip", rate="20/m", method="POST", block=True), name="dispatch")
+class AppleSignInCallbackView(View):
+    """
+    Return address for Sign in with Apple on the web (used by the Android app).
+
+    Apple form-posts the result here; this page sends the identity token back
+    into the app through its own scheme, where Firebase verifies it exactly as
+    on iPhone. Nothing is stored and the destination is fixed, so this can't
+    be used to redirect anywhere else.
+    """
+
+    def post(self, request):
+        params = {}
+        for field in APPLE_FORWARDED_FIELDS:
+            value = request.POST.get(field, "")
+            limit = APPLE_TOKEN_MAX if field == "id_token" else APPLE_STATE_MAX
+            if value and len(value) <= limit:
+                params[field] = value
+        name = _apple_name(request.POST.get("user", ""))
+        if name:
+            params["name"] = name
+        if "id_token" not in params and "error" not in params:
+            params["error"] = "invalid_response"
+
+        target = f"{APPLE_APP_RETURN_URL}?{urlencode(params)}"
+        html = render_to_string("oauth/apple_return.html", {"target": target})
+        response = HttpResponse(html)
+        response["Cache-Control"] = "no-store"
+        response["Referrer-Policy"] = "no-referrer"
+        return response

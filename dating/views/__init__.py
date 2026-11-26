@@ -56,6 +56,7 @@ from .oauth import (  # noqa: F401
     OAuthUnlinkAccountView,
     SocialAccountsListView,
     SocialLoginView,
+    AppleSignInCallbackView,
 )
 from .account import (  # noqa: F401
     AccountDeactivationView,
@@ -96,6 +97,7 @@ from .chat import (  # noqa: F401
     ChatDetailView,
     ChatListView,
     ChatClearView,
+    ChatExitMatchView,
     ChatMarkReadView,
     ChatReportView,
     ChatMessagesView,
@@ -219,4 +221,4 @@ from .admin_finance import (  # noqa: F401
     AdminRevenueCatEventReprocessView,
     AdminSubscriptionListView,
 )
-from .recommendations import RecommendedProfilesView  # noqa: F401,E402
+from .recommendations import RecommendedProfilesView, SeekerPublicProfileView  # noqa: F401,E402

@@ -5,11 +5,13 @@ Firebase token checking is mocked at dating.integrations.firebase; everything
 after it (account matching, the 18+ step, bans, linking) runs for real.
 """
 
+import json
 from datetime import date
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.test import TestCase
 from django.test.utils import override_settings
 from django.urls import reverse
 from rest_framework import status
@@ -198,3 +200,37 @@ class LinkedAccountTests(APITestCase):
         response = self.client.delete(reverse("oauth-unlink-account", args=["google"]))
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(response.data["code"], "last_sign_in_method")
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
+class AppleWebCallbackTests(TestCase):
+    """Android's Apple sign-in: Apple posts here and the page hands the token to the app."""
+
+    url = "/api/v1/oauth/apple/callback/"
+
+    def test_forwards_the_token_state_and_first_sign_in_name_to_the_app(self):
+        response = self.client.post(self.url, {
+            "id_token": "header.payload.sig",
+            "state": "abc123",
+            "code": "one-time-code",
+            "user": json.dumps({"name": {"firstName": "Ada", "lastName": "Obi"}}),
+        })
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode()
+        self.assertIn("bondah://apple-auth?id_token=header.payload.sig&amp;state=abc123&amp;name=Ada+Obi", body)
+        self.assertNotIn("one-time-code", body)
+        self.assertEqual(response["Cache-Control"], "no-store")
+
+    def test_a_missing_token_sends_an_error_back(self):
+        body = self.client.post(self.url, {"state": "abc123"}).content.decode()
+        self.assertIn("error=invalid_response", body)
+        self.assertNotIn("id_token=", body)
+
+    def test_apple_errors_pass_through_and_markup_is_escaped(self):
+        body = self.client.post(self.url, {"error": "user_cancelled_authorize", "state": "<script>"}).content.decode()
+        self.assertIn("error=user_cancelled_authorize", body)
+        self.assertNotIn("<script>\"", body)
+        self.assertIn("state=%3Cscript%3E", body)
+
+    def test_get_is_not_allowed(self):
+        self.assertEqual(self.client.get(self.url).status_code, 405)

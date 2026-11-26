@@ -164,8 +164,12 @@ class BondmakerMatchActionView(generics.GenericAPIView):
         else:
             allowed_status = "pending"
 
+        requests = MatchRequest.objects.select_related("user_match__user1", "user_match__user2")
+        if action == "mark_successful":
+            # A match one of the pair exited can't be revived as successful
+            requests = requests.exclude(user_match__status="cancelled")
         match_request = get_object_or_404(
-            MatchRequest.objects.select_related("user_match__user1", "user_match__user2"),
+            requests,
             id=match_request_id,
             bondmaker=request.user,
             status=allowed_status,

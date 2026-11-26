@@ -29,6 +29,8 @@ class EmailCircuitBreakerTests(TestCase):
     def tearDown(self):
         self.breaker.close()
 
+    # Without a key and with sending off, send_email only logs and never reaches Brevo
+    @override_settings(BREVO_API_KEY="test-key", ENABLE_EMAIL_SENDING=True)
     def test_breaker_opens_after_fail_max(self):
         """Circuit breaker opens after fail_max consecutive failures."""
         from dating.integrations.brevo import send_email
@@ -97,7 +99,7 @@ class FirebaseCircuitBreakerTests(TestCase):
             is_active=True,
         )
 
-        with patch("dating.tasks.expo_send_push_notif",
+        with patch("dating.integrations.expo.send_push_notification",
                    side_effect=CircuitBreakerError()):
             # Should not raise — handled gracefully
             notify_user(user.id, "Test", "Test message")

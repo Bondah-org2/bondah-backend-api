@@ -35,9 +35,11 @@ class EmailOTPFlowTests(APITestCase):
     @patch("dating.tasks.send_otp_email.delay")
     def test_request_otp_success(self, mock_email):
         """OTP is created and email task is triggered."""
-        response = self.client.post(
-            self.request_otp_url, {"email": self.email}, format="json"
-        )
+        # The email is queued once the code is saved
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                self.request_otp_url, {"email": self.email}, format="json"
+            )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertTrue(
             EmailVerification.objects.filter(email=self.email).exists()

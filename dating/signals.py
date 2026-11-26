@@ -15,6 +15,7 @@ from .models import (
     Wallet,
     PostComment,
     Post,
+    UserVerificationStatus,
 )
 from dating.tasks import notify_user
 from django.core.cache import cache
@@ -112,6 +113,12 @@ def clear_static_profile_cache(sender, instance, **kwargs):
 def clear_profile_caches(sender, instance, **kwargs):
     cache.delete(f"my_profile:{instance.id}")
     cache.delete(f"user_static_profile:{instance.id}")
+
+
+@receiver(post_save, sender=UserVerificationStatus)
+def clear_profile_cache_on_verification(sender, instance, **kwargs):
+    # The cached profile carries is_verified
+    cache.delete(f"my_profile:{instance.user_id}")
 
 
 # Signals for Dashbord

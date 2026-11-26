@@ -352,7 +352,7 @@ class SignInHardeningTests(Fixture):
         cache.clear()
         res = self.client.post(url, {"email": "new@example.com", "otp_code": v.otp_code}, format="json")
         self.assertEqual(res.status_code, 400)
-        self.assertIn("Too many wrong codes", str(res.content))
+        self.assertEqual(res.json()["code"], "code_locked")
 
     def test_refresh_rotates_and_the_old_token_stops_working(self):
         refresh = str(RefreshToken.for_user(self.user))

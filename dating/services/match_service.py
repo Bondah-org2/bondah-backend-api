@@ -276,3 +276,36 @@ def cancel_match_request(*, requester, target_user_id: int) -> int:
         latest.save(update_fields=["status"])
         _set_user_match_status(latest, "cancelled")
         return refunded
+
+
+class NotAMatchMember(Exception):
+    """Only the two people in a match can exit it (not its bondmaker)."""
+
+
+def exit_match(*, chat_id: int, user) -> bool:
+    """A love seeker ends their match from its chat.
+
+    The match is cancelled and the chat is closed, which takes it out of all
+    three members' inboxes. No coins move: the bondmaker was paid on accept.
+    Idempotent; returns False when the match was already ended.
+
+    Raises Chat.DoesNotExist if the user isn't in the chat, NotAMatchMember if
+    the chat has no match or the user is its bondmaker.
+    """
+    with transaction.atomic():
+        chat = (
+            Chat.objects.select_for_update(of=("self",))
+            .select_related("user_match")
+            .get(pk=chat_id, participants=user)
+        )
+        user_match = chat.user_match
+        if user_match is None or user.id not in (user_match.user1_id, user_match.user2_id):
+            raise NotAMatchMember()
+        if not chat.is_active:
+            return False
+
+        user_match.status = "cancelled"
+        user_match.save(update_fields=["status", "updated_at"])
+        chat.is_active = False
+        chat.save(update_fields=["is_active", "updated_at"])
+    return True

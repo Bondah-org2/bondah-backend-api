@@ -5,6 +5,7 @@ from rest_framework import serializers
 from ..location_utils import calculate_match_score
 from ..models import SuggestedMatch, User
 from ..services.suggestion_service import MAX_CLIENTS_PER_SUGGESTION
+from .users import has_verified_badge
 
 
 def _bondmaker_card(user):
@@ -27,6 +28,8 @@ def _person(user):
         "bio": user.bio,
         "country": user.country,
         "profile_picture": user.profile_picture or None,
+        # Liveness-verified badge; callers select_related("…__verification_status").
+        "verified": has_verified_badge(user),
     }
 
 

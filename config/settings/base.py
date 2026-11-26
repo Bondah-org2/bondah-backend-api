@@ -406,3 +406,27 @@ LOGGING = {
         "django": {"handlers": ["console"], "level": "INFO", "propagate": False},
     },
 }
+
+
+# --------------------------------------------------------------------------
+# Error monitoring (Sentry). Off unless SENTRY_DSN is set, so dev and tests
+# never report. Covers Django requests and Celery tasks (auto integrations).
+# --------------------------------------------------------------------------
+SENTRY_DSN = config("SENTRY_DSN", default="")
+if SENTRY_DSN:
+    import sentry_sdk
+
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        environment=config("SENTRY_ENVIRONMENT", default="production"),
+        release=config("SENTRY_RELEASE", default=None),
+        # Dating app: never ship IPs, cookies, headers or request bodies.
+        send_default_pii=False,
+        max_request_body_size="never",
+        # Every trace locally, a tenth in production to stay on the free plan.
+        traces_sample_rate=config(
+            "SENTRY_TRACES_SAMPLE_RATE", default=1.0 if DEBUG else 0.1, cast=float
+        ),
+        # Python logging (INFO and up) also goes to Sentry Logs.
+        enable_logs=True,
+    )

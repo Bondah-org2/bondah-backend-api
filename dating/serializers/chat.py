@@ -386,6 +386,7 @@ class ChatSyncResponseSerializer(serializers.Serializer):
     has_more = serializers.BooleanField()
     next_after_seq = serializers.IntegerField()
     cleared_before_seq = serializers.IntegerField()
+    chat_active = serializers.BooleanField()
     receipts = ChatReceiptSerializer(many=True)
     typing_user_ids = serializers.ListField(child=serializers.IntegerField())
     presence = serializers.DictField()

@@ -67,6 +67,7 @@ from .views import (
     DeviceRegistrationView,
     # OAuth Views
     SocialLoginView,
+    AppleSignInCallbackView,
     OAuthLinkAccountView,
     OAuthUnlinkAccountView,
     SocialAccountsListView,
@@ -103,6 +104,7 @@ from .views import (
     ChatMarkReadView,
     ChatTypingView,
     ChatClearView,
+    ChatExitMatchView,
     ChatReportView,
     MessageDetailView,
     # MessageListView,
@@ -183,6 +185,7 @@ from .views import (
     BondmakerSuggestionView,
     BondmakerExploreView,
     RecommendedProfilesView,
+    SeekerPublicProfileView,
     BondmakerClientsView,
     LikeSuggestionView,
     PassSuggestionView,
@@ -505,6 +508,7 @@ urlpatterns = [
     ),
     # Google and Apple sign-in through Firebase Auth (views/oauth.py)
     path("oauth/social-login/", SocialLoginView.as_view(), name="social-login"),
+    path("oauth/apple/callback/", AppleSignInCallbackView.as_view(), name="apple-callback"),
     path(
         "oauth/link-account/", OAuthLinkAccountView.as_view(), name="oauth-link-account"
     ),
@@ -1010,6 +1014,7 @@ urlpatterns = [
     path("auth/swipe-deck/", UserSwipeDeckView.as_view(), name="user-swipe-deck"),
     path("users/explore/", ExploreUsersView.as_view(), name="users-explore"),
     path("users/recommended/", RecommendedProfilesView.as_view(), name="recommended-profiles"),
+    path("users/<int:pk>/public/", SeekerPublicProfileView.as_view(), name="seeker-public-profile"),
 
 
     # List of Pending Request to each Bondmaker
@@ -1128,6 +1133,7 @@ urlpatterns = [
     path("chats/<int:chat_id>/read/", ChatMarkReadView.as_view(), name="chat-read"),
     path("chats/<int:chat_id>/typing/", ChatTypingView.as_view(), name="chat-typing"),
     path("chats/<int:chat_id>/clear/", ChatClearView.as_view(), name="chat-clear"),
+    path("chats/<int:chat_id>/exit-match/", ChatExitMatchView.as_view(), name="chat-exit-match"),
     path("chats/<int:chat_id>/report/", ChatReportView.as_view(), name="chat-report"),
     path("chats/<int:chat_id>/messages/", ChatMessagesView.as_view(), name="chat-messages"),
     path(

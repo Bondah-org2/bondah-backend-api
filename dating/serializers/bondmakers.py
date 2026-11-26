@@ -1,4 +1,6 @@
 from rest_framework import serializers
+from datetime import timedelta
+
 from django.utils import timezone
 from django.db import transaction
 from ..constants import QUESTION_UI_CONFIG
@@ -17,7 +19,7 @@ class BondmakerListSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "username",
-            "profile_picture"
+            "profile_picture",
             "email",
             "phone_number",
             "location",
@@ -29,9 +31,16 @@ class BondmakerListSerializer(serializers.ModelSerializer):
         return latest.status if latest else None
 
 
+RECENT_PHOTO_LIMIT = 4
+RECENT_PHOTO_NEW_DAYS = 7
+
+
 class PublicBondmakerProfileSerializer(serializers.ModelSerializer):
     # verification_status = serializers.SerializerMethodField()
     age = serializers.ReadOnlyField()
+    # Set by PublicBondmakerListView, which only lists verified bondmakers.
+    verified = serializers.BooleanField(read_only=True, default=False)
+    recent_photos = serializers.SerializerMethodField()
     # accepted_match_count = serializers.IntegerField(read_only=True)
     speciality = serializers.SlugRelatedField(
         slug_field="category",
@@ -53,11 +62,28 @@ class PublicBondmakerProfileSerializer(serializers.ModelSerializer):
             "bondmaker_bio",
             # "accepted_match_count",
             "speciality",
+            "verified",
+            "recent_photos",
         ]
 
         read_only_fields = [
             "age",
         ]
+
+    def get_recent_photos(self, obj) -> list[dict]:
+        """Latest Bond Story photos, newest first, when the view prefetched
+        them (`?with_photos=1`); otherwise an empty list. A photo is "new"
+        when its post is under RECENT_PHOTO_NEW_DAYS old."""
+        posts = getattr(obj, "recent_photo_posts", None) or []
+        cutoff = timezone.now() - timedelta(days=RECENT_PHOTO_NEW_DAYS)
+        photos = []
+        for post in posts:
+            for ref in post.image_urls or []:
+                if ref:
+                    photos.append({"url": ref, "is_new": post.created_at >= cutoff})
+                if len(photos) == RECENT_PHOTO_LIMIT:
+                    return photos
+        return photos
 
     def get_verification_status(self, obj) -> str:
         verification = obj.document_verifications.first()

@@ -12,7 +12,7 @@ from ..models import DeviceRegistration
 from django.contrib.auth import get_user_model
 from rest_framework_simplejwt.tokens import RefreshToken
 from ..serializers import CustomLoginSerializer, PasswordResetSerializer, PasswordResetConfirmSerializer, ChangeLoginInfoSerializer, ChangePasswordSerializer, ChangeEmailSerializer, UserProfileSerializer, VerifyAgeSerializer, UserLogoutRequestSerializer, UserLoginRequestSerializer, TokenRefreshRequestSerializer, RegisterRequestOTPSerializer, VerifyOTPSerializer, ResendEmailOTPSerializer, PasswordResetResendSerializer, OTPSerializer, ConfirmRegistrationSerializer, MessageResponseSerializer
-from ..services import auth_service, onboarding_service
+from ..services import auth_service, onboarding_service, registration_service
 from ..services.auth_service import AuthError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from drf_spectacular.utils import extend_schema, inline_serializer
@@ -41,101 +41,137 @@ RESET_REQUESTED = {"message": "If an account uses this email, we've sent it a co
 # =============================================================================
 # MOBILE APP AUTHENTICATION VIEWS
 # =============================================================================
+def _limited(request) -> bool:
+    return getattr(request, "limited", False)
+
+
+def _signed_in_payload(user, **extra) -> dict:
+    """What every finished sign-in returns, so the app starts the session one way."""
+    return {
+        "status": "success",
+        "selected_role": _selected_role(user),
+        "onboarding": onboarding_service.state(user),
+        "user": UserProfileSerializer(user).data,
+        **extra,
+    }
+
+
+_signup_rate = method_decorator(ratelimit(key="ip", rate="10/m", method="POST", block=False), name="dispatch")
+
+
 @extend_schema(
     tags=["Authentication"],
-    responses={
-        201: RegisterRequestOTPResponseSerializer,
-        400: ValidationErrorResponseSerializer,
-        500: CustomErrorResponseSerializer,
-    },
+    request=RegisterRequestOTPSerializer,
+    responses={201: RegisterRequestOTPResponseSerializer, 400: ValidationErrorResponseSerializer},
+    description=(
+        "Email a 6-digit code. Errors carry a `code`: email_taken (409), "
+        "resend_cooldown or too_many_codes (429, with retry_after seconds)."
+    ),
 )
-class RegisterRequestOTPView(generics.CreateAPIView):
+@_signup_rate
+class RegisterRequestOTPView(GenericAPIView):
     serializer_class = RegisterRequestOTPSerializer
     permission_classes = [AllowAny]
 
-    def create(self, request, *args, **kwargs):
+    def post(self, request, *args, **kwargs):
+        if _limited(request):
+            return _too_many()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        result = serializer.save()  # calls your serializer's create()
-        return Response(result, status=status.HTTP_201_CREATED)
+        try:
+            data = registration_service.request_code(serializer.validated_data["email"])
+        except AuthError as exc:
+            return _auth_error(exc)
+        return Response(data, status=status.HTTP_201_CREATED)
 
 
 @extend_schema(
     tags=["Authentication"],
-    responses={
-        200: RegisterVerifyOTPResponseSerializer,
-        400: ValidationErrorResponseSerializer,
-        500: CustomErrorResponseSerializer,
-    },
+    request=VerifyOTPSerializer,
+    responses={200: RegisterVerifyOTPResponseSerializer, 400: ValidationErrorResponseSerializer},
+    description=(
+        "Check the code. Errors carry a `code`: code_invalid (with attempts_left), "
+        "code_locked (with retry_after until a new code can be asked for), code_expired."
+    ),
 )
-@method_decorator(
-    ratelimit(key="ip", rate="5/m", method="POST", block=False), name="dispatch"
-)
-class VerifyOTPView(generics.CreateAPIView):
+@_signup_rate
+class VerifyOTPView(GenericAPIView):
     serializer_class = VerifyOTPSerializer
     permission_classes = [AllowAny]
 
-    def create(self, request, *args, **kwargs):
-        if getattr(request, "limited", False):
-            return Response(
-                {"error": "Too many requests. Please try again later."},
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
-
+    def post(self, request, *args, **kwargs):
+        if _limited(request):
+            return _too_many()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        data = serializer.save()
+        try:
+            data = registration_service.verify_code(
+                serializer.validated_data["email"], serializer.validated_data["otp_code"]
+            )
+        except AuthError as exc:
+            return _auth_error(exc)
         return Response(data, status=status.HTTP_200_OK)
 
 
 @extend_schema(
     tags=["Authentication"],
-    responses={
-        201: UserRegisterResponseSerializer,
-        400: ValidationErrorResponseSerializer,
-        500: UserRegisterErrorSerializer,
-    },
+    request=ConfirmRegistrationSerializer,
+    responses={201: UserRegisterResponseSerializer, 400: ValidationErrorResponseSerializer},
+    description=(
+        "Set the password and create the account. It stays inactive until auth/verify-age/. "
+        "Errors carry a `code`: weak_password, password_mismatch, session_expired, email_taken."
+    ),
 )
-class ConfirmRegistrationView(generics.CreateAPIView):
+@_signup_rate
+class ConfirmRegistrationView(GenericAPIView):
     serializer_class = ConfirmRegistrationSerializer
     permission_classes = [AllowAny]
 
-    def create(self, request, *args, **kwargs):
+    def post(self, request, *args, **kwargs):
+        if _limited(request):
+            return _too_many()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        data = serializer.save()
-
-        user = data["user"]
-        tokens = data["tokens"]
-
-        # # Ensure Firestore document exists
-        # firebase_uid = getattr(user, "firebase_uid", user.email)
-        # ensure_firestore_user_document(firebase_uid, user)
-
-        response_data = {
-            "user": {"id": user.id, "email": user.email, "status": user.status, "is_active": user.is_active},
-            "tokens": tokens,
-        }
-        return Response(response_data, status=status.HTTP_201_CREATED)
+        data = serializer.validated_data
+        try:
+            user = registration_service.confirm(
+                data["registration_token"], data["password"], data["password_confirm"]
+            )
+        except AuthError as exc:
+            return _auth_error(exc)
+        return Response(
+            {
+                "user": {"id": user.id, "email": user.email, "status": user.status, "is_active": user.is_active},
+                "tokens": auth_service.issue_tokens(user),
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 
 @extend_schema(
     tags=["Authentication"],
-    responses={
-        200: RegisterRequestOTPResponseSerializer,
-        400: ValidationErrorResponseSerializer,
-        500: CustomErrorResponseSerializer,
-    },
+    request=ResendEmailOTPSerializer,
+    responses={200: RegisterRequestOTPResponseSerializer, 400: ValidationErrorResponseSerializer},
+    description=(
+        "A fresh code on the same registration token. Errors carry a `code`: "
+        "resend_cooldown or too_many_codes (429, with retry_after), session_expired."
+    ),
 )
-class ResendEmailOTPView(generics.CreateAPIView):
+@_signup_rate
+class ResendEmailOTPView(GenericAPIView):
     serializer_class = ResendEmailOTPSerializer
     permission_classes = [AllowAny]
 
-    def create(self, request, *args, **kwargs):
+    def post(self, request, *args, **kwargs):
+        if _limited(request):
+            return _too_many()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        data = serializer.save()  # dict returned
-        return Response(data, status=200)
+        try:
+            data = registration_service.resend_code(serializer.validated_data["registration_token"])
+        except AuthError as exc:
+            return _auth_error(exc)
+        return Response(data, status=status.HTTP_200_OK)
 
 
 @extend_schema(
@@ -146,25 +182,29 @@ class ResendEmailOTPView(generics.CreateAPIView):
         400: ValidationErrorResponseSerializer,
         500: CustomErrorResponseSerializer,
     },
-    description="Verify user age during onboarding. Requires a valid, verified registration token. User must be at least 18 years old.",
+    description=(
+        "The 18+ step that opens a new account (email or Google/Apple). Returns the "
+        "user, selected_role and onboarding like sign-in; the app keeps the tokens it "
+        "already has. Errors carry a `code`: too_young, dob_invalid, dob_already_set, session_expired."
+    ),
 )
+@_signup_rate
 class VerifyAgeView(APIView):
     permission_classes = [AllowAny]
+
     def post(self, request):
+        if _limited(request):
+            return _too_many()
         serializer = VerifyAgeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user = serializer.validated_data["user"]
-        user.date_of_birth = serializer.validated_data["date_of_birth"]
-        user.is_active = True
-        user.save()
-
-        return Response(
-            {
-                "message": "Updated successfully",
-                "user": {"id": user.id, "email": user.email, "status": user.status, "is_active": user.is_active},
-            },
-            status=status.HTTP_200_OK
-        )
+        try:
+            user = registration_service.complete_age_gate(
+                serializer.validated_data["registration_token"],
+                serializer.validated_data["date_of_birth"],
+            )
+        except AuthError as exc:
+            return _auth_error(exc)
+        return Response(_signed_in_payload(user, message="Updated successfully"), status=status.HTTP_200_OK)
 
 
 # -------------------------
@@ -196,12 +236,8 @@ class UserLoginView(GenericAPIView):
 
     def post(self, request, *args, **kwargs):
 
-        # Check if the request exceeded the rate limit
-        if getattr(request, "limited", False):
-            return Response(
-                {"error": "Too many requests. Please try again in a minute."},
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
+        if _limited(request):
+            return _too_many()
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -216,6 +252,21 @@ class UserLoginView(GenericAPIView):
                 auth_service.ensure_not_delayed("login", email)
             except AuthError as exc:
                 return _auth_error(exc)
+
+            # Set a password but left before the 18+ step: finish it now
+            unfinished = registration_service.unfinished_signup(email, password)
+            if unfinished:
+                auth_service.clear_failures("login", email)
+                return Response(
+                    {
+                        "status": "success",
+                        "requires_age_verification": True,
+                        "registration_token": registration_service.pending_age_gate_token(unfinished),
+                        "tokens": auth_service.issue_tokens(unfinished),
+                        "user": {"id": unfinished.id, "email": unfinished.email},
+                    },
+                    status=status.HTTP_200_OK,
+                )
 
             login_serializer = CustomLoginSerializer(data={"email": email, "password": password})
             try:

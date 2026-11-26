@@ -1,11 +1,16 @@
 """Recommended profiles for a love seeker ("Explore more profile")."""
 
+from django.db.models import Exists, OuterRef
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema, inline_serializer
-from rest_framework import serializers
+from rest_framework import generics, serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ..models import SuggestedMatch, User, Visibility
+from ..serializers.users import PublicSeekerProfileSerializer, has_verified_badge
 from ..services import recommendation_service
 
 
@@ -16,10 +21,14 @@ class RecommendedProfileSerializer(serializers.Serializer):
     gender = serializers.CharField(source="user.gender", allow_null=True)
     bio = serializers.CharField(source="user.bio", allow_blank=True)
     profile_picture = serializers.CharField(source="user.profile_picture", allow_null=True)
+    verified = serializers.SerializerMethodField()
     score = serializers.IntegerField()
     shared_qualities = serializers.ListField(child=serializers.CharField())
     same_goal = serializers.BooleanField()
     shared_hobbies = serializers.IntegerField()
+
+    def get_verified(self, obj) -> bool:
+        return has_verified_badge(obj.user)
 
 
 @extend_schema(
@@ -52,3 +61,27 @@ class RecommendedProfilesView(APIView):
                 "results": RecommendedProfileSerializer(results, many=True).data,
             }
         )
+
+
+@extend_schema(tags=["SwipeDeck"])
+class SeekerPublicProfileView(generics.RetrieveAPIView):
+    """One love seeker's public profile: someone publicly visible right now,
+    or someone a bondmaker suggested to me. Anyone else is a 404."""
+
+    permission_classes = [IsAuthenticated]
+    serializer_class = PublicSeekerProfileSerializer
+
+    def get_object(self):
+        viewer = self.request.user
+        public_now = Visibility.objects.filter(
+            owner=OuterRef("pk"), visibility="public", status="approved",
+            expires_at__gt=timezone.now(),
+        )
+        suggested_to_me = SuggestedMatch.objects.filter(user=viewer, suggested_user=OuterRef("pk"))
+        qs = (
+            User.objects.filter(pk=self.kwargs["pk"], is_active=True, is_matchmaker=False)
+            .exclude(pk=viewer.pk)
+            .filter(Exists(public_now) | Exists(suggested_to_me))
+            .select_related("verification_status")
+        )
+        return get_object_or_404(qs)
