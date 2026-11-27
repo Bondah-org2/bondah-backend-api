@@ -251,7 +251,6 @@ def confirm(registration_token, password: str, password_confirm: str) -> User:
             with transaction.atomic():
                 # Inactive until the date of birth step
                 user = User.objects.create_user(
-                    username=verification.email,
                     email=verification.email,
                     password=password,
                     is_active=False,

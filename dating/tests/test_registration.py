@@ -183,6 +183,8 @@ class RegistrationFlowTests(APITestCase):
         self.assertIn("access", response.data["tokens"])
         user = User.objects.get(email=self.email)
         self.assertFalse(user.is_active)
+        # The public username is never the email; bondmakers choose one later
+        self.assertIsNone(user.username)
 
     def test_confirm_rejects_weak_and_mismatched(self, send):
         token = self._verified_token()

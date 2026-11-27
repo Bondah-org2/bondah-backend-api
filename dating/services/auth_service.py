@@ -399,8 +399,8 @@ def confirm_email_change(user, code: str) -> str:
             if User.objects.filter(email=new_email).exclude(pk=user.pk).exists():
                 raise taken
             fields = {"email": new_email, "pending_email": None}
-            # username mirrors the sign-up email; keep it in step so the old
-            # address can be used to sign up again
+            # Accounts made before usernames stopped copying the email still
+            # have it there; keep them in step so the old address is free again
             if user.username == old_email:
                 fields["username"] = new_email
             User.objects.filter(pk=user.pk).update(**fields)
@@ -514,7 +514,6 @@ def social_sign_in(firebase_token: str, fallback_name: str = "") -> SocialSignIn
                         user = User.objects.create_user(
                             email=identity.email,
                             password=None,
-                            username=identity.email,
                             name=identity.name or (fallback_name or "").strip()[:150],
                             is_active=False,
                         )
