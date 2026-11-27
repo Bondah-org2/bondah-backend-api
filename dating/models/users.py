@@ -655,19 +655,33 @@ class User(AbstractUser):
         """Optional: set IP for fallback location if GPS not available"""
         self._request_ip = ip
 
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        # Remember the stored coordinates so save() geocodes only when they move
+        instance._loaded_coords = (
+            instance.__dict__.get("latitude"),
+            instance.__dict__.get("longitude"),
+        )
+        return instance
+
     def save(self, *args, **kwargs):
         """Override save to compute location automatically"""
         try:
             # Only compute location if sharing enabled
             if self.location_sharing_enabled:
-                if self.latitude and self.longitude:
-                    # Use GPS first
+                coords = (self.latitude, self.longitude)
+                coords_moved = getattr(self, "_loaded_coords", None) != coords
+                if self.latitude and self.longitude and coords_moved:
+                    # A geocoding call per save would be slow and would overwrite
+                    # a city the user typed, so this runs only on new coordinates.
                     data = reverse_geocode(float(self.latitude), float(self.longitude))
                     if data:
-                        self.city = data.get("city", self.city)
-                        self.state = data.get("state", self.state)
-                        self.country = data.get("country", self.country)
-                elif self._request_ip:
+                        for field in ("address", "city", "state", "country", "postal_code"):
+                            if data.get(field):
+                                setattr(self, field, data[field])
+                    self._loaded_coords = coords
+                elif not (self.latitude and self.longitude) and self._request_ip:
                     # Fallback to IP geolocation
                     ip_data = get_approximate_location_from_ip(self._request_ip)
                     if ip_data:
@@ -678,8 +692,8 @@ class User(AbstractUser):
                         self.country = ip_data.get("country", self.country)
 
                 # Only include state and country in location
-                parts = filter(None, [self.state, self.country])
-                self.location = ", ".join(parts) if parts else None
+                parts = [p for p in (self.state, self.country) if p]
+                self.location = ", ".join(parts) or None
             else:
                 self.location = None
         except Exception as e:

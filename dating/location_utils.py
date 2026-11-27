@@ -3,12 +3,15 @@ Location utilities for dating app - GPS, geocoding, and distance calculations
 NO GeoDjango. NO GDAL. Pure Python implementation.
 """
 
+import logging
 import math
 import requests
 from typing import Tuple, Optional, Dict, List
 from django.conf import settings
 from django.utils import timezone
 from django.db.models import Q
+
+logger = logging.getLogger(__name__)
 
 
 # =========================================================
@@ -55,14 +58,8 @@ def geocode_address(address: str) -> Optional[Dict]:
         api_key = getattr(settings, "GOOGLE_MAPS_API_KEY", "")
 
         if not api_key:
-            # Mock response for development
-            return {
-                "latitude": 40.7128,
-                "longitude": -74.0060,
-                "address": address,
-                "formatted_address": f"{address}, New York, NY, USA",
-                "accuracy": "APPROXIMATE",
-            }
+            logger.warning("GOOGLE_MAPS_API_KEY is not set; address geocoding is off")
+            return None
 
         url = "https://maps.googleapis.com/maps/api/geocode/json"
         params = {"address": address, "key": api_key}
@@ -97,14 +94,9 @@ def reverse_geocode(latitude: float, longitude: float) -> Optional[Dict]:
         api_key = getattr(settings, "GOOGLE_MAPS_API_KEY", "")
 
         if not api_key:
-            return {
-                "address": f"{latitude}, {longitude}",
-                "formatted_address": f"Mock Address for {latitude}, {longitude}",
-                "city": "Mock City",
-                "state": "Mock State",
-                "country": "Mock Country",
-                "postal_code": "12345",
-            }
+            # No key, no address. Never invent one: it would be saved on the user.
+            logger.warning("GOOGLE_MAPS_API_KEY is not set; reverse geocoding is off")
+            return None
 
         url = "https://maps.googleapis.com/maps/api/geocode/json"
         params = {"latlng": f"{latitude},{longitude}", "key": api_key}
@@ -256,14 +248,7 @@ def update_user_location(
         user.longitude = longitude
         user.last_location_update = timezone.now()
 
-        address_data = reverse_geocode(latitude, longitude)
-        if address_data:
-            user.address = address_data.get("address", "")
-            user.city = address_data.get("city", "")
-            user.state = address_data.get("state", "")
-            user.country = address_data.get("country", "")
-            user.postal_code = address_data.get("postal_code", "")
-
+        # User.save() reverse-geocodes the new coordinates
         user.save()
 
         LocationHistory.objects.create(
