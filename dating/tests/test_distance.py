@@ -1,0 +1,87 @@
+"""
+Distance in the database: the swipe deck's max_distance filter and the shared
+distance_km_expression. latitude/longitude are DecimalFields, so the maths
+must not mix decimals and floats (that raised FieldError and a 500 on Home).
+"""
+from datetime import timedelta
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.test import TestCase
+from django.test.utils import override_settings
+from django.urls import reverse
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.test import APITestCase
+
+from dating.location_utils import distance_km_expression
+from dating.models import Visibility
+
+User = get_user_model()
+
+TEST_OVERRIDES = dict(
+    CELERY_TASK_ALWAYS_EAGER=True,
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+    PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"],
+)
+
+ACCRA = (Decimal("5.60370000"), Decimal("-0.18700000"))
+ACCRA_NEARBY = (Decimal("5.61400000"), Decimal("-0.20500000"))  # about 2 km away
+KUMASI = (Decimal("6.68850000"), Decimal("-1.62440000"))  # about 200 km away
+
+
+def make_user(email, name, where=None, **extra):
+    lat, lng = where or (None, None)
+    return User.objects.create_user(
+        email=email, password="Pass123!", name=name, country="Ghana", latitude=lat, longitude=lng, **extra
+    )
+
+
+class DistanceExpressionTests(TestCase):
+    def test_distances_are_computed_for_decimal_coordinates(self):
+        make_user("near@example.com", "Near", ACCRA_NEARBY)
+        make_user("far@example.com", "Far", KUMASI)
+        rows = dict(
+            User.objects.annotate(d=distance_km_expression(*ACCRA)).values_list("name", "d")
+        )
+        self.assertAlmostEqual(rows["Near"], 2.3, delta=0.5)
+        self.assertAlmostEqual(rows["Far"], 200, delta=10)
+
+    def test_same_spot_is_zero_not_an_error(self):
+        # Rounding can push the cosine past 1 here; it is clamped
+        make_user("same@example.com", "Same", ACCRA)
+        distance = User.objects.annotate(d=distance_km_expression(*ACCRA)).get(name="Same").d
+        self.assertAlmostEqual(distance, 0, delta=0.01)
+
+    def test_rows_without_a_location_get_no_distance(self):
+        make_user("nowhere@example.com", "Nowhere")
+        distance = User.objects.annotate(d=distance_km_expression(*ACCRA)).get(name="Nowhere").d
+        self.assertIsNone(distance)
+
+
+@override_settings(**TEST_OVERRIDES)
+class SwipeDeckDistanceTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = make_user("me@example.com", "Me", ACCRA)
+        bondmaker = make_user("bm@example.com", "Bondmaker", is_matchmaker=True)
+        for email, where in (("near@example.com", ACCRA_NEARBY), ("far@example.com", KUMASI)):
+            person = make_user(email, email, where)
+            Visibility.objects.create(
+                owner=person, bondmaker=bondmaker, visibility="public",
+                status="approved", expires_at=timezone.now() + timedelta(days=30),
+            )
+        self.client.force_authenticate(user=self.user)
+
+    def test_max_distance_keeps_people_nearby(self):
+        response = self.client.get(reverse("user-swipe-deck"), {"max_distance": 50})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual([r["name"] for r in response.data["results"]], ["near@example.com"])
+
+    def test_wider_distance_includes_both_nearest_first(self):
+        response = self.client.get(reverse("user-swipe-deck"), {"max_distance": 500})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [r["name"] for r in response.data["results"]], ["near@example.com", "far@example.com"]
+        )

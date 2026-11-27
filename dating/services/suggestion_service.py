@@ -24,7 +24,7 @@ from datetime import date, timedelta
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Exists, F, OuterRef, Prefetch, Q
-from django.db.models.functions import ACos, Cos, Greatest, Least, Radians, Sin
+from dating.location_utils import distance_km_expression
 from django.utils import timezone
 
 from dating.models import SuggestedMatch, User, UserMatch, Visibility
@@ -122,16 +122,10 @@ def explore_queryset(bondmaker, params):
 
     max_distance = _int_param(params, "max_distance", 1, 20000)
     if max_distance and bondmaker.has_location:
-        lat, lng = float(bondmaker.latitude), float(bondmaker.longitude)
-        cosine = (
-            Cos(Radians(F("latitude"))) * Cos(Radians(lat)) * Cos(Radians(F("longitude")) - Radians(lng))
-            + Sin(Radians(F("latitude"))) * Sin(Radians(lat))
-        )
-        # Rounding can push the cosine just past 1 for the same spot; clamp it.
         qs = (
             qs.exclude(latitude__isnull=True)
             .exclude(longitude__isnull=True)
-            .annotate(distance_km=6371 * ACos(Least(1.0, Greatest(-1.0, cosine))))
+            .annotate(distance_km=distance_km_expression(bondmaker.latitude, bondmaker.longitude))
             .filter(distance_km__lte=max_distance)
         )
 

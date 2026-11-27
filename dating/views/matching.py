@@ -7,7 +7,7 @@ from django.shortcuts import get_object_or_404
 from ..pagination import ActivityFeedPagination, BondmakerPagination, UserSwipeDeckPagination
 from django.core.exceptions import ValidationError
 from django.db.models import F
-from django.db.models.functions import ACos, Cos, Sin, Radians
+from ..location_utils import distance_km_expression
 from ..models import UserMatch, UserInteraction, Visibility, MatchRequest, Report
 from django.contrib.auth import get_user_model
 from dating.tasks import notify_user
@@ -483,11 +483,7 @@ class ExploreUsersView(generics.ListAPIView):
         max_distance = params.get("max_distance")
         if max_distance and user.has_location:
             qs = qs.annotate(
-                distance_km=6371 * ACos(
-                    Cos(Radians(F("latitude"))) * Cos(float(user.latitude) * 3.14159265359 / 180)
-                    * Cos(Radians(F("longitude")) - float(user.longitude) * 3.14159265359 / 180)
-                    + Sin(Radians(F("latitude"))) * Sin(float(user.latitude) * 3.14159265359 / 180)
-                )
+                distance_km=distance_km_expression(user.latitude, user.longitude)
             ).filter(distance_km__lte=float(max_distance))
 
         return qs.order_by("-last_seen")
@@ -570,17 +566,8 @@ class UserSwipeDeckView(generics.ListAPIView):
 
         # 3. Filter by max_distance if provided
         if max_distance and user.has_location:
-            lat_rad = float(user.latitude) * 3.14159265359 / 180
-            lon_rad = float(user.longitude) * 3.14159265359 / 180
-
             visible_users = visible_users.annotate(
-                distance_km=6371
-                * ACos(
-                    Cos(Radians(F("latitude")))
-                    * Cos(lat_rad)
-                    * Cos(Radians(F("longitude")) - lon_rad)
-                    + Sin(Radians(F("latitude"))) * Sin(lat_rad)
-                )
+                distance_km=distance_km_expression(user.latitude, user.longitude)
             )
             visible_users = visible_users.filter(
                 distance_km__lte=float(max_distance))

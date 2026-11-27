@@ -17,6 +17,32 @@ logger = logging.getLogger(__name__)
 # =========================================================
 # DISTANCE CALCULATION (HAVERSINE)
 # =========================================================
+EARTH_RADIUS_KM = 6371.0
+
+
+def distance_km_expression(latitude, longitude):
+    """Great-circle distance in km from (latitude, longitude) to each row, computed in SQL.
+
+    The latitude/longitude columns are DecimalFields and the point is a float;
+    Django can't type arithmetic that mixes the two (FieldError), so both sides
+    are cast to float. Rounding can push the cosine just past 1 for the same
+    spot, which acos rejects, so it is clamped to [-1, 1]. Rows without a
+    location get NULL, which a distance filter leaves out.
+    """
+    from django.db.models import F, FloatField, Value
+    from django.db.models.functions import ACos, Cast, Cos, Greatest, Least, Radians, Sin
+
+    def num(value):
+        return Value(float(value), output_field=FloatField())
+
+    row_lat = Radians(Cast(F("latitude"), FloatField()))
+    row_lng = Radians(Cast(F("longitude"), FloatField()))
+    here_lat = Radians(num(latitude))
+    here_lng = Radians(num(longitude))
+    cosine = Cos(row_lat) * Cos(here_lat) * Cos(row_lng - here_lng) + Sin(row_lat) * Sin(here_lat)
+    return num(EARTH_RADIUS_KM) * ACos(Least(num(1.0), Greatest(num(-1.0), cosine)))
+
+
 def calculate_distance(
     coord1: Tuple[float, float], coord2: Tuple[float, float]
 ) -> Optional[float]:
@@ -141,7 +167,6 @@ def reverse_geocode(latitude: float, longitude: float) -> Optional[Dict]:
 def find_nearby_users(user, max_distance: Optional[int] = None) -> List[Dict]:
     from .models import User, UserMatch
     from django.db.models import Q, F
-    from django.db.models.functions import ACos, Cos, Radians, Sin
 
     if not getattr(user, "has_location", False):
         return []
@@ -174,20 +199,8 @@ def find_nearby_users(user, max_distance: Optional[int] = None) -> List[Dict]:
         Q(location_privacy="private", id__in=matched_ids)
     )
 
-    # Calculate distance using database-level math
-    lat_rad = float(user.latitude) * 3.14159265359 / 180
-    lon_rad = float(user.longitude) * 3.14159265359 / 180
-
-    # HAversine formula in database
-    users = users.annotate(
-        distance_km=6371
-        * ACos(
-            Cos(Radians(F("latitude")))
-            * Cos(lat_rad)
-            * Cos(Radians(F("longitude")) - lon_rad)
-            + Sin(Radians(F("latitude"))) * Sin(lat_rad)
-        )
-    )
+    # Distance in the database (see distance_km_expression)
+    users = users.annotate(distance_km=distance_km_expression(user.latitude, user.longitude))
 
     # Filter by max_distance
     users = users.filter(distance_km__lte=float(max_distance))
