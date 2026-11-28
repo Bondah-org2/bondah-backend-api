@@ -226,6 +226,7 @@ class UserSwipeCardSerializer(serializers.ModelSerializer):
             "hobbies",
             "interests",
             "profile_picture",
+            "looking_for",
             "bondmaker",
         ]
 

@@ -141,7 +141,7 @@ class User(AbstractUser):
         null=True,
         blank=True,
     )
-    date_of_birth = models.DateField(null=True, blank=True)
+    date_of_birth = models.DateField(null=True, blank=True, db_index=True)
     phone_number = models.CharField(blank=True, null=True)
     traits = models.JSONField(default=list, blank=True, null=True)
 

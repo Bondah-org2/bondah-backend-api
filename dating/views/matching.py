@@ -502,8 +502,33 @@ class UserSwipeDeckView(generics.ListAPIView):
     Returns users for swipe deck:
     - Only public users with active visibility
     - Exclude already swiped users
-    - Filter by distance (optional max_distance query param)
+    - Filter by distance (optional max_distance query param, km)
+    - Filter by age (optional min_age / max_age query params, inclusive).
+      With an age filter, people without a date of birth are left out.
     """
+
+    MIN_AGE = 18
+    MAX_AGE = 120
+
+    def _int_param(self, name, low, high):
+        """A whole-number query param clamped to [low, high]; None when absent or not a number."""
+        raw = self.request.query_params.get(name)
+        if raw in (None, ""):
+            return None
+        try:
+            value = int(float(raw))
+        except (TypeError, ValueError):
+            return None
+        return max(low, min(high, value))
+
+    @staticmethod
+    def _years_before(day, years):
+        """The same calendar day `years` earlier (29 Feb becomes 28 Feb)."""
+        try:
+            return day.replace(year=day.year - years)
+        except ValueError:
+            return day.replace(year=day.year - years, day=28)
+
 
     serializer_class = UserSwipeCardSerializer
     permission_classes = [IsAuthenticated]
@@ -545,7 +570,9 @@ class UserSwipeDeckView(generics.ListAPIView):
 
     def get_queryset(self):
         user = self.request.user
-        max_distance = self.request.query_params.get("max_distance", None)
+        max_distance = self._int_param("max_distance", 1, 20000)
+        min_age = self._int_param("min_age", self.MIN_AGE, self.MAX_AGE)
+        max_age = self._int_param("max_age", self.MIN_AGE, self.MAX_AGE)
 
         # 1. Only public visible users, in the country this user may browse
         visible_users = User.objects.filter(
@@ -564,13 +591,26 @@ class UserSwipeDeckView(generics.ListAPIView):
         )
         visible_users = visible_users.exclude(id__in=swiped_ids)
 
-        # 3. Filter by max_distance if provided
+        # 3. Age, on date of birth so it runs in the database (indexed).
+        today = timezone.localdate()
+        if min_age is not None:
+            # Turned min_age on or before today.
+            visible_users = visible_users.filter(
+                date_of_birth__lte=self._years_before(today, min_age)
+            )
+        if max_age is not None:
+            # Not yet max_age + 1.
+            visible_users = visible_users.filter(
+                date_of_birth__gt=self._years_before(today, max_age + 1)
+            )
+
+        # 4. Filter by max_distance if provided
         if max_distance and user.has_location:
             visible_users = visible_users.annotate(
                 distance_km=distance_km_expression(user.latitude, user.longitude)
             )
             visible_users = visible_users.filter(
-                distance_km__lte=float(max_distance))
+                distance_km__lte=max_distance)
             visible_users = visible_users.order_by("distance_km")
         else:
             visible_users = visible_users.order_by("-last_seen", "id")

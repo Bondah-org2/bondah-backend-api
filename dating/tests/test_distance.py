@@ -85,3 +85,62 @@ class SwipeDeckDistanceTests(APITestCase):
         self.assertEqual(
             [r["name"] for r in response.data["results"]], ["near@example.com", "far@example.com"]
         )
+
+
+@override_settings(**TEST_OVERRIDES)
+class SwipeDeckAgeTests(APITestCase):
+    """min_age / max_age run in the database, so every page is already filtered."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = make_user("me@example.com", "Me", ACCRA)
+        bondmaker = make_user("bm@example.com", "Bondmaker", is_matchmaker=True)
+        today = timezone.localdate()
+
+        def born(years, days=0):
+            return today.replace(year=today.year - years) - timedelta(days=days)
+
+        people = {
+            "twenty": born(20),
+            "turns28today": born(28),
+            "almost28": born(28) + timedelta(days=1),  # still 27
+            "forty": born(40),
+            "nobirthday": None,
+        }
+        for name, dob in people.items():
+            person = make_user(f"{name}@example.com", name, ACCRA_NEARBY, date_of_birth=dob)
+            Visibility.objects.create(
+                owner=person, bondmaker=bondmaker, visibility="public",
+                status="approved", expires_at=timezone.now() + timedelta(days=30),
+            )
+        self.client.force_authenticate(user=self.user)
+
+    def names(self, **params):
+        response = self.client.get(reverse("user-swipe-deck"), params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return sorted(r["name"] for r in response.data["results"])
+
+    def test_no_age_filter_shows_everyone(self):
+        self.assertEqual(
+            self.names(), ["almost28", "forty", "nobirthday", "turns28today", "twenty"]
+        )
+
+    def test_range_is_inclusive_on_birthdays(self):
+        self.assertEqual(self.names(min_age=18, max_age=27), ["almost28", "twenty"])
+        self.assertEqual(self.names(min_age=28, max_age=37), ["turns28today"])
+
+    def test_open_ended_upper_band(self):
+        self.assertEqual(self.names(min_age=38), ["forty"])
+
+    def test_bad_numbers_are_ignored_not_a_500(self):
+        response = self.client.get(
+            reverse("user-swipe-deck"), {"min_age": "abc", "max_distance": "far"}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data["results"]), 5)
+
+    def test_card_carries_looking_for(self):
+        User.objects.filter(name="twenty").update(looking_for="Someone kind")
+        response = self.client.get(reverse("user-swipe-deck"), {"min_age": 18, "max_age": 27})
+        by_name = {r["name"]: r for r in response.data["results"]}
+        self.assertEqual(by_name["twenty"]["looking_for"], "Someone kind")
