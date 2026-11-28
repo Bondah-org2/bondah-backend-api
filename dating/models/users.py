@@ -509,7 +509,19 @@ class User(AbstractUser):
     notify_on_promotional = models.BooleanField(default=False)
 
     # App languages that are fully translated (the app lists only these)
-    LANGUAGE_CHOICES = (("en", "English"), ("ar", "Arabic"))
+    LANGUAGE_CHOICES = (
+        ("en", "English"),
+        ("ar", "Arabic"),
+        ("es", "Spanish"),
+        ("fr", "French"),
+        ("pt", "Portuguese"),
+        ("yo", "Yoruba"),
+        ("ig", "Igbo"),
+        ("ha", "Hausa"),
+        ("sw", "Swahili"),
+        ("hi", "Hindi"),
+        ("zh", "Chinese (Simplified)"),
+    )
     preferred_language = models.CharField(
         max_length=10, choices=LANGUAGE_CHOICES, default="en", help_text="User's preferred app language"
     )

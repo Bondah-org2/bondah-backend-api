@@ -177,7 +177,7 @@ class PreferencesTests(APITestCase):
         self.assertEqual(self.client.get(reverse("user-profile")).data["user"]["theme_preference"], "dark")
 
     def test_only_translated_languages(self):
-        response = self.client.patch(reverse("preferences"), {"preferred_language": "fr"}, format="json")
+        response = self.client.patch(reverse("preferences"), {"preferred_language": "de"}, format="json")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_language_endpoint_works(self):
