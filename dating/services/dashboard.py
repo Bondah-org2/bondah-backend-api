@@ -2,10 +2,9 @@
 
 from django.utils import timezone
 from django.core.cache import cache
-from django.db.models import Count, Q
 
+from .bondmaker_levels import progress_for
 from ..models import (
-    Activity,
     MatchRequest,
     Visibility,
     BondmakerSubscription,
@@ -13,7 +12,6 @@ from ..models import (
 )
 
 CACHE_TIMEOUT = 600  # seconds (10 minutes)
-MATCHES_PER_LEVEL = 50
 
 
 class BondmakerDashboardService:
@@ -52,7 +50,6 @@ class BondmakerDashboardService:
             **self._get_level_metrics(),
             **self._get_profile_metrics(),
             **self._get_engagement_metrics(),
-            "recent_activity": self._get_recent_activity(),
         }
 
     # ==========================
@@ -63,24 +60,12 @@ class BondmakerDashboardService:
             bondmaker=self.user, status="accepted"
         ).count()
 
-        level = total_accepted_matches // MATCHES_PER_LEVEL + 1
-        matches_in_current_level = total_accepted_matches % MATCHES_PER_LEVEL
-        matches_to_next_level = (
-            MATCHES_PER_LEVEL - matches_in_current_level
-            if matches_in_current_level > 0
-            else 0
-        )
-        progress_percentage = (
-            100
-            if matches_to_next_level == 0
-            else int((matches_in_current_level / MATCHES_PER_LEVEL) * 100)
-        )
-
+        progress = progress_for(total_accepted_matches)
         return {
-            "level": level,
+            "level": progress.level,
             "total_matches": total_accepted_matches,
-            "matches_to_next_level": matches_to_next_level,
-            "progress_to_next_level": progress_percentage,
+            "matches_to_next_level": progress.matches_to_next_level,
+            "progress_to_next_level": progress.progress_percentage,
         }
 
     # ==========================
@@ -97,7 +82,7 @@ class BondmakerDashboardService:
 
         return {
             "live_profiles": live_profiles,
-            "net_subscribers": active_subscriptions.count(),
+            "net_followers": active_subscriptions.count(),
         }
 
     # ==========================
@@ -113,36 +98,3 @@ class BondmakerDashboardService:
         ).count()
 
         return {"profile_views": profile_views}
-
-    # ==========================
-    # RECENT ACTIVITY
-    # ==========================
-    def _get_recent_activity(self):
-        """
-        Snapshot for the dashboard: events about the bondmaker themself
-        (e.g. match_made) plus events about their active clients
-        (profile views, gifts, likes) — sourced from the single Activity
-        log instead of querying each event table separately.
-        """
-        client_ids = list(
-            BondmakerSubscription.objects.filter(
-                bondmaker=self.user, active=True
-            ).values_list("user_id", flat=True)
-        )
-
-        activities = (
-            Activity.objects.filter(
-                Q(recipient=self.user) | Q(recipient_id__in=client_ids)
-            )
-            .select_related("actor", "recipient")
-            .order_by("-created_at")[:5]
-        )
-
-        return [
-            {
-                "type": activity.action,
-                "message": activity.render_message(),
-                "time": activity.created_at,
-            }
-            for activity in activities
-        ]

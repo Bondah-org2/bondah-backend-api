@@ -9,6 +9,7 @@ from ..services.visibility_services import (
     can_renew,
     renewal_price,
 )
+from ..services import bondmaker_activity
 from ..services.wallet_service import InsufficientFunds
 
 
@@ -105,6 +106,7 @@ class VisibilitySerializer(serializers.ModelSerializer):
                 },
             )
 
+            bondmaker_activity.visibility_request(visibility, is_renewal=False)
             if visibility_type == "private":
                 try:
                     VisibilityService.request_private_visibility(visibility)

@@ -6,7 +6,7 @@ from rest_framework import serializers
 from django.utils.timezone import now
 from django.utils import timezone
 from ..media_refs import validate_refs
-from ..models import Activity, BondcoinPackage, WalletTransaction, Wallet, GiftCategory, VirtualGift, GiftTransaction
+from ..models import BondcoinPackage, WalletTransaction, Wallet, GiftCategory, VirtualGift, GiftTransaction
 
 
 # =============================================================================
@@ -342,52 +342,3 @@ class GiftTransactionSerializer(serializers.ModelSerializer):
         ]
 
 
-class GiftTransactionCreateSerializer(serializers.ModelSerializer):
-    """Serializer for creating gift transactions"""
-
-    class Meta:
-        model = GiftTransaction
-        fields = [
-            "recipient",
-            "gift",
-            "quantity",
-            "context_type",
-            "context_id",
-            "message",
-        ]
-
-    def create(self, validated_data):
-        """Create gift transaction with current user as sender"""
-        request = self.context.get("request")
-        if request and request.user.is_authenticated:
-            validated_data["sender"] = request.user
-
-        # Calculate total cost
-        gift = validated_data["gift"]
-        quantity = validated_data.get("quantity", 1)
-        validated_data["total_cost"] = gift.cost_bondcoins * quantity
-
-        # Create Bondcoin transaction for the gift
-        bondcoin_transaction = WalletTransaction.objects.create(
-            user=validated_data["sender"],
-            transaction_type="gift_sent",
-            amount=-validated_data["total_cost"],
-            gift=gift,
-            description=f"Gift sent: {gift.name}",
-            status="completed",
-        )
-
-        # Create Activity Log
-        Activity.objects.create(
-            actor=request.user,
-            action="gift_sent",
-            recipient=validated_data["recipient"],
-            metadata={
-                "gift_id": gift.id,
-                "gift_name": gift.name,
-                "quantity": quantity,
-            },
-        )
-        validated_data["bondcoin_transaction"] = bondcoin_transaction
-
-        return super().create(validated_data)

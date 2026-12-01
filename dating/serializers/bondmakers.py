@@ -360,26 +360,69 @@ class BondmakerDashboardSerializer(serializers.Serializer):
         return labels.get(level, f"Level {level}")
     # pending_match_requests = serializers.IntegerField()
     live_profiles = serializers.IntegerField()
-    net_subscribers = serializers.IntegerField()
+    net_followers = serializers.IntegerField()
     profile_views = serializers.IntegerField()
     # wallet_balance = serializers.DictField(child=serializers.IntegerField())
-    recent_activity = serializers.ListField()
 
 
     # daily_tasks = serializers.ListField()
     # streak_days = serializers.IntegerField()
     # badges = serializers.ListField()
+class AnalyticsChartPointSerializer(serializers.Serializer):
+    date = serializers.DateField()
+    matches = serializers.IntegerField()
+    likes = serializers.IntegerField()
+    comments = serializers.IntegerField()
+    new_followers = serializers.IntegerField()
+    completed_tasks = serializers.IntegerField()
+    earnings = serializers.FloatField()
+
+
+class TrendingStorySerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    content = serializers.CharField(allow_blank=True)
+    thumbnail = serializers.CharField(allow_null=True)
+    likes = serializers.IntegerField()
+    comments = serializers.IntegerField()
+    created_at = serializers.DateTimeField()
+
+
+class TrendingStoriesSerializer(serializers.Serializer):
+    """Top posts in the period: by likes plus comments, by likes, by comments."""
+
+    viral = TrendingStorySerializer(many=True)
+    likes = TrendingStorySerializer(many=True)
+    comments = TrendingStorySerializer(many=True)
+
+
+class BreakdownRowSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    count = serializers.IntegerField()
+
+
+class FollowerBreakdownSerializer(serializers.Serializer):
+    """Current followers by gender, age band, relationship status and country."""
+
+    gender = BreakdownRowSerializer(many=True)
+    age = BreakdownRowSerializer(many=True)
+    relationship_status = BreakdownRowSerializer(many=True)
+    location = BreakdownRowSerializer(many=True)
+
+
 class BondmakerAnalyticsSerializer(serializers.Serializer):
     period_days = serializers.IntegerField()
 
     matches = serializers.IntegerField()
     matches_growth_percentage = serializers.FloatField()
+    levels_unlocked = serializers.IntegerField()
 
     live_profiles = serializers.IntegerField()
     live_profiles_growth_percentage = serializers.FloatField()
 
-    net_subscribers = serializers.IntegerField()
-    net_subscribers_growth_percentage = serializers.FloatField()
+    net_followers = serializers.IntegerField()
+    net_followers_growth_percentage = serializers.FloatField()
+    new_followers = serializers.IntegerField()
+    new_followers_growth_percentage = serializers.FloatField()
 
     likes = serializers.IntegerField()
     likes_growth_percentage = serializers.FloatField()
@@ -387,13 +430,15 @@ class BondmakerAnalyticsSerializer(serializers.Serializer):
     comments_growth_percentage = serializers.FloatField()
 
     earnings = serializers.FloatField()
+    earnings_coins = serializers.IntegerField()
+    earnings_growth_percentage = serializers.FloatField()
 
-    badge_earned = serializers.IntegerField()
-    badge_progress_levels_remaining = serializers.IntegerField()
-
-    chart_data = serializers.ListField()
     completed_tasks = serializers.IntegerField()
     completed_tasks_growth_percentage = serializers.FloatField()
+
+    chart_data = AnalyticsChartPointSerializer(many=True)
+    trending_stories = TrendingStoriesSerializer()
+    follower_breakdown = FollowerBreakdownSerializer()
 
 
 # ======================================== lEADERBOARD

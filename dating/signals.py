@@ -4,6 +4,7 @@ from django.dispatch import receiver
 from django.contrib.auth import get_user_model
 from .models import (
     Activity,
+    BondmakerSubscription,
     MatchRequest,
     Visibility,
     Chat,
@@ -20,7 +21,7 @@ from .models import (
 from dating.tasks import notify_user
 from django.core.cache import cache
 from .services.dashboard import BondmakerDashboardService
-from .services.analytics import BondmakerAnalyticsService
+from .services.analytics import clear_bondmaker_analytics_cache
 from django.db import transaction
 from django.db.models import F
 
@@ -134,13 +135,6 @@ def _delete_dashboard_cache(user_id):
     cache.delete(cache_key)
 
 
-# @receiver(post_save, sender=BondmakerSubscription)
-# def update_dashboard_on_subscription(sender, instance, **kwargs):
-
-#     if instance.active:
-#         _delete_dashboard_cache(instance.bondmaker_id)
-
-
 @receiver(post_save, sender=Visibility)
 def update_dashboard_on_visibility(sender, instance, **kwargs):
 
@@ -151,17 +145,19 @@ def update_dashboard_on_visibility(sender, instance, **kwargs):
 @receiver(post_save, sender=MatchRequest)
 def clear_analytics_on_match(sender, instance, **kwargs):
     if instance.status == "accepted":
-        BondmakerAnalyticsService(instance.bondmaker).clear_cache()
-
-
-# @receiver(post_save, sender=BondmakerTaskCompletion)
-# def clear_analytics_on_task(sender, instance, **kwargs):
-#     BondmakerAnalyticsService(instance.bondmaker).clear_cache()
+        clear_bondmaker_analytics_cache(instance.bondmaker_id)
 
 
 @receiver(post_save, sender=Visibility)
 def clear_analytics_on_visibility(sender, instance, **kwargs):
-    BondmakerAnalyticsService(instance.bondmaker).clear_cache()
+    clear_bondmaker_analytics_cache(instance.bondmaker_id)
+
+
+@receiver(post_save, sender=BondmakerSubscription)
+def clear_bondmaker_caches_on_follow(sender, instance, **kwargs):
+    # Follower counts on the dashboard and in analytics
+    _delete_dashboard_cache(instance.bondmaker_id)
+    clear_bondmaker_analytics_cache(instance.bondmaker_id)
 
 
 # -----------------------------------------

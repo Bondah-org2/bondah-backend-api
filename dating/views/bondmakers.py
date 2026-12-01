@@ -7,7 +7,7 @@ from ..pagination import BondmakerPagination, BondmakerPublicPagination, Pending
 from django.db.models import F
 from ..models import UserMatch, BondmakerSubscription, Specialisation
 from ..services.health_service import HIDDEN_TIERS
-from ..services import feed_service
+from ..services import bondmaker_activity, feed_service
 from django.db.models import Prefetch
 
 # Bond Story posts read per bondmaker for the search result photo strip.
@@ -24,7 +24,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from drf_spectacular.utils import extend_schema, OpenApiParameter
 from drf_spectacular.types import OpenApiTypes
 from django.db.models import Q
-from ..services.analytics_constants import DEFAULT_PERIOD_DAYS
+from ..services.analytics_constants import ALLOWED_PERIODS, DEFAULT_PERIOD_DAYS
 from ..services.analytics import BondmakerAnalyticsService
 from ..services.dashboard import BondmakerDashboardService
 from rest_framework.exceptions import PermissionDenied
@@ -310,11 +310,15 @@ def _follow(user, bondmaker):
     follow, created = BondmakerSubscription.objects.get_or_create(
         bondmaker=bondmaker, user=user, defaults={"active": True}
     )
+    started = created
     if not created and not follow.active:
         follow.active = True
         follow.start_date = timezone.now()
         follow.end_date = None
         follow.save(update_fields=["active", "start_date", "end_date"])
+        started = True
+    if started:
+        bondmaker_activity.new_follower(follower_id=user.id, bondmaker_id=bondmaker.id)
     return follow
 
 
@@ -576,10 +580,6 @@ class BondmakerDashboardView(generics.GenericAPIView):
         return Response(serializer.data)
 
 
-ALLOWED_PERIODS = [30, 60, 90, 120]  # allowed analytics periods in days
-
-
-# DEFAULT_PERIOD_DAYS = 30
 @extend_schema(
     tags=["Bondmaker"],
     )
@@ -592,7 +592,7 @@ class BondmakerAnalyticsView(generics.GenericAPIView):
         parameters=[
             OpenApiParameter(
                 name="days",
-                description="Number of days for analytics. Allowed values: 30, 60, 90, 120",
+                description="Number of days for analytics. Allowed values: 30, 60, 120, 180",
                 required=False,
                 type=int,
                 default=30,
@@ -612,7 +612,7 @@ class BondmakerAnalyticsView(generics.GenericAPIView):
 
         if days not in ALLOWED_PERIODS:
             return Response(
-                {"detail": f"Invalid period. Allowed values: {ALLOWED_PERIODS}"},
+                {"detail": f"Invalid period. Allowed values: {list(ALLOWED_PERIODS)}"},
                 status=400,
             )
 

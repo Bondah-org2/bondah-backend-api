@@ -22,10 +22,19 @@ class Activity(models.Model):
         ("match_suggestion", "Match Suggestion"),
         ("visibility_ending", "Visibility Ending"),
         ("visibility_ended", "Visibility Ended"),
+        ("match_request", "Match Request"),
+        ("visibility_request", "Visibility Request"),
+        ("new_follower", "New Follower"),
+        ("level_unlocked", "Level Unlocked"),
     )
     BOND_STORY_ACTIONS = ("post_like", "post_comment", "comment_like")
     # Everything on the Updates screen (each one is also pushed).
     UPDATE_ACTIONS = BOND_STORY_ACTIONS + ("match_suggestion", "visibility_ending", "visibility_ended")
+    # The bondmaker Activity Feed (dashboard and its full page).
+    BONDMAKER_FEED_ACTIONS = BOND_STORY_ACTIONS + (
+        "match_request", "visibility_request", "new_follower", "match_made",
+        "level_unlocked", "gift_sent", "profile_viewed",
+    )
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, null=False, blank=False)
     actor = models.ForeignKey(
         User, null=False, on_delete=models.CASCADE, related_name="activities_done"

@@ -204,7 +204,7 @@ class PostCommentViewSet(viewsets.ModelViewSet):
             Post.objects.filter(id=post.id).update(comments_count=F("comments_count") + 1)
             feed_service.record_activity(
                 actor=self.request.user, recipient_id=post.author_id, action="post_comment",
-                metadata={"post_id": post.id, "comment_id": comment.id},
+                metadata={"post_id": post.id, "comment_id": comment.id, "excerpt": comment.content[:140]},
             )
 
     def perform_update(self, serializer):
@@ -269,7 +269,8 @@ class PostCommentViewSet(viewsets.ModelViewSet):
 )
 class ActivityFeedView(generics.ListAPIView):
     """activity/  ?kind=updates: the Updates screen (Bond Story, suggestions,
-    visibility). ?kind=bondstory: only Bond Story likes and comments."""
+    visibility). ?kind=bondstory: only Bond Story likes and comments.
+    ?kind=bondmaker: the bondmaker Activity Feed."""
 
     permission_classes = [IsAuthenticated]
     serializer_class = ActivityFeedSerializer
@@ -282,6 +283,8 @@ class ActivityFeedView(generics.ListAPIView):
             qs = qs.filter(action__in=Activity.BOND_STORY_ACTIONS)
         elif kind == "updates":
             qs = qs.filter(action__in=Activity.UPDATE_ACTIONS)
+        elif kind == "bondmaker":
+            qs = qs.filter(action__in=Activity.BONDMAKER_FEED_ACTIONS)
         return qs
 
 

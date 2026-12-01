@@ -7,74 +7,9 @@ from rest_framework.test import APITestCase
 from django.test import TestCase
 from django.test.utils import override_settings
 from dating.models import Activity, MatchRequest, UserMatch, BondmakerSubscription
-from dating.services.dashboard import BondmakerDashboardService
 from .base import TEST_OVERRIDES
 
 User = get_user_model()
-
-
-@override_settings(**TEST_OVERRIDES)
-class BondmakerDashboardRecentActivityTests(TestCase):
-    """Tests for BondmakerDashboardService._get_recent_activity (Phase 5)."""
-
-    def setUp(self):
-        self.bondmaker = User.objects.create_user(
-            email="bm@example.com",
-            password="Pass123!",
-            name="Bond Maker",
-            is_matchmaker=True,
-        )
-        self.client_user = User.objects.create_user(
-            email="client@example.com", password="Pass123!", name="Client One"
-        )
-        self.outsider = User.objects.create_user(
-            email="outsider@example.com", password="Pass123!", name="Outsider"
-        )
-        BondmakerSubscription.objects.create(
-            bondmaker=self.bondmaker,
-            user=self.client_user,
-            end_date=timezone.now() + timedelta(days=7),
-            active=True,
-        )
-
-    def test_includes_activity_about_self_and_clients_only(self):
-        """Recent activity = events about the bondmaker + events about their active clients."""
-        Activity.objects.create(
-            actor=self.bondmaker,
-            recipient=self.bondmaker,
-            action="match_made",
-            metadata={"user1_name": "A", "user2_name": "B"},
-        )
-        Activity.objects.create(
-            actor=self.outsider,
-            recipient=self.client_user,
-            action="profile_viewed",
-            metadata={},
-        )
-        # Unrelated to this bondmaker — must not appear
-        Activity.objects.create(
-            actor=self.outsider,
-            recipient=self.outsider,
-            action="profile_viewed",
-            metadata={},
-        )
-
-        recent = BondmakerDashboardService(self.bondmaker)._get_recent_activity()
-
-        self.assertEqual(len(recent), 2)
-        self.assertEqual({item["type"] for item in recent}, {"match_made", "profile_viewed"})
-        self.assertTrue(all("message" in item and "time" in item for item in recent))
-
-    def test_limits_to_five_most_recent(self):
-        for _ in range(7):
-            Activity.objects.create(
-                actor=self.bondmaker,
-                recipient=self.bondmaker,
-                action="match_made",
-                metadata={"user1_name": "A", "user2_name": "B"},
-            )
-        recent = BondmakerDashboardService(self.bondmaker)._get_recent_activity()
-        self.assertEqual(len(recent), 5)
 
 
 @override_settings(**TEST_OVERRIDES)

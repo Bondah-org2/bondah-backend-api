@@ -406,23 +406,24 @@ class UserProfileDetailView(generics.RetrieveAPIView):
             data["compatibility_score"] = None
 
         # 3 Track profile view
-        UserProfileView.objects.get_or_create(
+        _, first_view = UserProfileView.objects.get_or_create(
             viewer=request.user,
             viewed_user=viewed_user,
             defaults={"source": "direct"},
         )
-        # After tracking profile view, add to activity log
-        Activity.objects.create(
-            actor=request.user,
-            action="profile_viewed",
-            recipient=viewed_user,
-            metadata={
-                "viewed_user_id": viewed_user.id,
-                "viewed_username": viewed_user.name,
-                "viewer_user_id": request.user.id,
-                "viewer_username": request.user.name,
-            },
-        )
+        # One activity entry per viewer (the first view), never for yourself
+        if first_view and request.user != viewed_user:
+            Activity.objects.create(
+                actor=request.user,
+                action="profile_viewed",
+                recipient=viewed_user,
+                metadata={
+                    "viewed_user_id": viewed_user.id,
+                    "viewed_username": viewed_user.name,
+                    "viewer_user_id": request.user.id,
+                    "viewer_username": request.user.name,
+                },
+            )
 
         return Response(data)
 

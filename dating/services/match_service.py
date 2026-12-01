@@ -21,7 +21,7 @@ from django.utils import timezone
 from dating.models import Chat, MatchRequest, Message, UserMatch
 from dating.tasks import notify_user
 from ..location_utils import calculate_match_score
-from . import chat_service, wallet_service
+from . import bondmaker_activity, chat_service, wallet_service
 
 REQUEST_TTL = timedelta(days=7)
 LIKE_COST = 1  # coins held per like, paid to the bondmaker on accept
@@ -101,6 +101,7 @@ def create_match_request(*, requester, bondmaker, target_user, coins: int, refer
             match_score=calculate_match_score(requester, target_user),
             status="pending",
         )
+        bondmaker_activity.match_request(match_request, target_user)
 
     return match_request, user_match
 
@@ -175,6 +176,7 @@ def accept_match_request(match_request_id: int) -> tuple[int, int]:
         match_request.status = "accepted"
         match_request.decided_at = timezone.now()
         match_request.save(update_fields=["status", "decided_at"])
+        bondmaker_activity.level_unlocked_if_reached(match_request.bondmaker_id)
         _set_user_match_status(match_request, "matched")
 
         chat = _open_match_chat(match_request)

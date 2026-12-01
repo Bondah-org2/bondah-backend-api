@@ -170,7 +170,6 @@ from .wallet import (  # noqa: F401
     GiftCatalogCategorySerializer,
     GiftCatalogItemSerializer,
     GiftCategorySerializer,
-    GiftTransactionCreateSerializer,
     GiftTransactionSerializer,
     ReceivedGiftSerializer,
     SendGiftSerializer,

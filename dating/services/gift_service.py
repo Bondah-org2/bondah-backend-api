@@ -10,7 +10,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from ..models import GiftTransaction, PlatformSettings, User, UserMatch, VirtualGift
+from ..models import Activity, GiftTransaction, PlatformSettings, User, UserMatch, VirtualGift
 from . import wallet_service
 
 MAX_GIFT_QUANTITY = 99
@@ -92,6 +92,12 @@ def send_gift(
             context_id=context_id,
             message=message or None,
             status="sent",
+        )
+        Activity.objects.create(
+            actor=sender,
+            recipient=recipient,
+            action="gift_sent",
+            metadata={"gift_id": gift.id, "gift_name": gift.name, "quantity": quantity},
         )
     return gift_tx, True
 

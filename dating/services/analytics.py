@@ -1,11 +1,16 @@
 # analytics/services.py
 
-from datetime import timedelta
-from django.db.models import Count, Sum, Q
-from django.utils import timezone
-from django.core.cache import cache
-from django.db.models.functions import TruncMonth
+from datetime import datetime, time, timedelta
+from decimal import Decimal
 
+from django.core.cache import cache
+from django.db.models import Count, F, Q, Sum
+from django.db.models.functions import Coalesce, TruncDate
+from django.utils import timezone
+
+from . import wallet_service
+from .analytics_constants import ALLOWED_PERIODS, CHART_POINTS, DEFAULT_PERIOD_DAYS
+from .bondmaker_levels import level_for
 from ..models import (
     MatchRequest,
     Visibility,
@@ -14,26 +19,30 @@ from ..models import (
     PostComment,
     BondmakerTaskCompletion,
     DocumentVerification,
+    PlatformSettings,
+    Post,
     Report,
     RevenueRecord,
     UserSubscription,
     User,
+    WalletTransaction,
 )
 
 
 # Constants
 CACHE_TIMEOUT_SECONDS = 600  # 10 min cache
-MATCHES_PER_LEVEL = 50
 MATCH_STATUS_ACCEPTED = "accepted"
-VISIBILITY_PUBLIC = "public"
 VISIBILITY_APPROVED = "approved"
 INTERACTION_LIKE = "like"
+TRENDING_STORIES = 3
+TOP_COUNTRIES = 4
 
 
 class BondmakerAnalyticsService:
-    """Service to compute and cache bondmaker analytics."""
+    """The bondmaker Analytics screen: totals for the chosen period, the change
+    against the period before it, and a CHART_POINTS-point series per metric."""
 
-    def __init__(self, user, days=30):
+    def __init__(self, user, days=DEFAULT_PERIOD_DAYS):
         self.user = user
         self.days = days
         self.now = timezone.now()
@@ -54,189 +63,318 @@ class BondmakerAnalyticsService:
             "period_days": self.days,
             **self._get_match_metrics(),
             **self._get_live_profile_metrics(),
-            **self._get_subscription_metrics(),
+            **self._get_follower_metrics(),
             **self._get_engagement_metrics(),
-            **self._get_badge_metrics(),
+            **self._get_earning_metrics(),
             **self._get_task_metrics(),
             "chart_data": self._get_chart_data(),
+            "trending_stories": self._get_trending_stories(),
+            "follower_breakdown": self._get_follower_breakdown(),
         }
 
         cache.set(cache_key, data, CACHE_TIMEOUT_SECONDS)
         return data
 
     # ==========================
-    # MATCH METRICS
+    # TRENDING STORIES (the bondmaker's posts with the most reactions in the period)
     # ==========================
-    def _get_match_metrics(self):
-        stats = MatchRequest.objects.filter(
-            bondmaker=self.user, status=MATCH_STATUS_ACCEPTED
-        ).aggregate(
-            current=Count("id", filter=Q(created_at__gte=self.start_date)),
-            previous=Count(
-                "id", filter=Q(created_at__range=(self.previous_start, self.start_date))
+    def _get_trending_stories(self):
+        posts = Post.objects.filter(author=self.user, is_active=True).annotate(
+            period_likes=Count(
+                "interactions",
+                filter=Q(
+                    interactions__interaction_type=INTERACTION_LIKE,
+                    interactions__created_at__gte=self.start_date,
+                ),
+                distinct=True,
             ),
-            earnings=Sum("coins_charged", filter=Q(created_at__gte=self.start_date)),
+            period_comments=Count(
+                "comments",
+                filter=Q(comments__is_active=True, comments__created_at__gte=self.start_date),
+                distinct=True,
+            ),
+        ).annotate(period_reactions=F("period_likes") + F("period_comments"))
+
+        def top(order):
+            rows = (
+                posts.filter(**{f"{order}__gt": 0})
+                .order_by(f"-{order}", "-created_at")
+                .only("id", "content", "image_urls", "video_thumbnail", "created_at")[:TRENDING_STORIES]
+            )
+            return [
+                {
+                    "id": post.id,
+                    "content": (post.content or "")[:140],
+                    # A media reference; the response renderer signs it.
+                    "thumbnail": next(iter((post.image_urls or []) + (post.video_thumbnail or [])), None),
+                    "likes": post.period_likes,
+                    "comments": post.period_comments,
+                    "created_at": post.created_at,
+                }
+                for post in rows
+            ]
+
+        return {"viral": top("period_reactions"), "likes": top("period_likes"), "comments": top("period_comments")}
+
+    # ==========================
+    # FOLLOWER BREAKDOWN (who follows the bondmaker now)
+    # ==========================
+    def _get_follower_breakdown(self):
+        followers = User.objects.filter(
+            subscribes__bondmaker=self.user, subscribes__active=True
         )
 
+        def by(field, limit=None):
+            rows = followers.values(field).annotate(count=Count("id", distinct=True)).order_by("-count")
+            counted = [{"key": row[field] or "unknown", "count": row["count"]} for row in rows]
+            if limit and len(counted) > limit:
+                rest = sum(row["count"] for row in counted[limit:])
+                counted = counted[:limit] + [{"key": "other", "count": rest}]
+            return counted
+
+        today = timezone.localdate(self.now)
+
+        def born_before(years):
+            # Born on or before this date means at least `years` old today.
+            try:
+                return today.replace(year=today.year - years)
+            except ValueError:  # 29 February
+                return today.replace(year=today.year - years, day=28)
+
+        ages = followers.aggregate(
+            **{
+                "18-24": Count("id", filter=Q(date_of_birth__gt=born_before(25)), distinct=True),
+                "25-34": Count(
+                    "id", filter=Q(date_of_birth__lte=born_before(25), date_of_birth__gt=born_before(35)), distinct=True
+                ),
+                "35-44": Count(
+                    "id", filter=Q(date_of_birth__lte=born_before(35), date_of_birth__gt=born_before(45)), distinct=True
+                ),
+                "45+": Count("id", filter=Q(date_of_birth__lte=born_before(45)), distinct=True),
+                "unknown": Count("id", filter=Q(date_of_birth__isnull=True), distinct=True),
+            }
+        )
+        return {
+            "gender": by("gender"),
+            "age": [{"key": key, "count": count} for key, count in ages.items() if count],
+            "relationship_status": by("relationship_status"),
+            "location": by("country", limit=TOP_COUNTRIES),
+        }
+
+    # ==========================
+    # QUERYSETS (shared by the totals and the chart)
+    # ==========================
+    def _accepted_matches(self):
+        # Counted when accepted; older rows without decided_at fall back to created_at.
+        return MatchRequest.objects.filter(
+            bondmaker=self.user, status=MATCH_STATUS_ACCEPTED
+        ).annotate(at=Coalesce("decided_at", "created_at"))
+
+    def _likes(self):
+        return PostInteraction.objects.filter(post__author=self.user, interaction_type=INTERACTION_LIKE)
+
+    def _comments(self):
+        return PostComment.objects.filter(post__author=self.user, is_active=True)
+
+    def _follows(self):
+        return BondmakerSubscription.objects.filter(bondmaker=self.user)
+
+    def _earnings(self):
+        return WalletTransaction.objects.filter(
+            user=self.user,
+            tx_type="credit",
+            status="completed",
+            payment_method__in=wallet_service.EARNING_KINDS,
+        )
+
+    def _tasks(self):
+        return BondmakerTaskCompletion.objects.filter(bondmaker=self.user)
+
+    def _current_and_previous(self, qs, field):
+        stats = qs.aggregate(
+            current=Count("pk", filter=Q(**{f"{field}__gte": self.start_date})),
+            previous=Count(
+                "pk",
+                filter=Q(**{f"{field}__gte": self.previous_start, f"{field}__lt": self.start_date}),
+            ),
+        )
+        return stats["current"] or 0, stats["previous"] or 0
+
+    # ==========================
+    # MATCHES AND LEVELS
+    # ==========================
+    def _get_match_metrics(self):
+        stats = self._accepted_matches().aggregate(
+            total=Count("pk"),
+            current=Count("pk", filter=Q(at__gte=self.start_date)),
+            previous=Count("pk", filter=Q(at__gte=self.previous_start, at__lt=self.start_date)),
+        )
+        total = stats["total"] or 0
         current = stats["current"] or 0
         previous = stats["previous"] or 0
-
         return {
             "matches": current,
             "matches_growth_percentage": self._calculate_growth(current, previous),
-            "earnings": (stats["earnings"] or 0) / 100,
+            "levels_unlocked": level_for(total) - level_for(total - current),
         }
 
     # ==========================
-    # LIVE PROFILES
+    # LIVE PROFILES (approved and not yet expired, public or private)
     # ==========================
     def _get_live_profile_metrics(self):
-        stats = Visibility.objects.filter(
-            bondmaker=self.user,
-            visibility=VISIBILITY_PUBLIC,
-            status=VISIBILITY_APPROVED,
-        ).aggregate(
+        stats = Visibility.objects.filter(bondmaker=self.user, status=VISIBILITY_APPROVED).aggregate(
             current=Count("id", filter=Q(expires_at__gt=self.now)),
-            previous=Count(
-                "id",
-                filter=Q(created_at__lte=self.start_date)
-                & (Q(expires_at__isnull=True) | Q(expires_at__gt=self.previous_start)),
-            ),
+            previous=Count("id", filter=Q(created_at__lte=self.start_date, expires_at__gt=self.start_date)),
         )
-
         current = stats["current"] or 0
         previous = stats["previous"] or 0
-
         return {
             "live_profiles": current,
-            "live_profiles_growth_percentage": self._calculate_growth(
-                current, previous
-            ),
+            "live_profiles_growth_percentage": self._calculate_growth(current, previous),
         }
 
     # ==========================
-    # SUBSCRIPTIONS
+    # FOLLOWERS
     # ==========================
-    def _get_subscription_metrics(self):
-        stats = BondmakerSubscription.objects.filter(bondmaker=self.user).aggregate(
-            # Follows are free and last until unfollowed (end_date = when).
+    def _get_follower_metrics(self):
+        # Follows are free and last until unfollowed (end_date = when).
+        stats = self._follows().aggregate(
             current=Count("id", filter=Q(active=True)),
-            previous=Count(
+            at_start=Count(
                 "id",
                 filter=Q(start_date__lte=self.start_date)
                 & (Q(end_date__isnull=True) | Q(end_date__gt=self.start_date)),
             ),
-        )
-
-        current = stats["current"] or 0
-        previous = stats["previous"] or 0
-
-        return {
-            "net_subscribers": current,
-            "net_subscribers_growth_percentage": self._calculate_growth(
-                current, previous
+            new=Count("id", filter=Q(start_date__gte=self.start_date)),
+            new_previous=Count(
+                "id", filter=Q(start_date__gte=self.previous_start, start_date__lt=self.start_date)
             ),
+        )
+        current = stats["current"] or 0
+        new = stats["new"] or 0
+        return {
+            "net_followers": current,
+            "net_followers_growth_percentage": self._calculate_growth(current, stats["at_start"] or 0),
+            "new_followers": new,
+            "new_followers_growth_percentage": self._calculate_growth(new, stats["new_previous"] or 0),
         }
 
     # ==========================
     # ENGAGEMENT
     # ==========================
     def _get_engagement_metrics(self):
-        like_stats = PostInteraction.objects.filter(
-            post__author=self.user, interaction_type=INTERACTION_LIKE
-        ).aggregate(
-            current=Count("id", filter=Q(created_at__gte=self.start_date)),
-            previous=Count(
-                "id", filter=Q(created_at__range=(self.previous_start, self.start_date))
-            ),
-        )
-
-        comment_stats = PostComment.objects.filter(
-            post__author=self.user, is_active=True
-        ).aggregate(
-            current=Count("id", filter=Q(created_at__gte=self.start_date)),
-            previous=Count(
-                "id", filter=Q(created_at__range=(self.previous_start, self.start_date))
-            ),
-        )
-
+        likes, likes_previous = self._current_and_previous(self._likes(), "created_at")
+        comments, comments_previous = self._current_and_previous(self._comments(), "created_at")
         return {
-            "likes": like_stats["current"] or 0,
-            "likes_growth_percentage": self._calculate_growth(
-                like_stats["current"] or 0, like_stats["previous"] or 0
-            ),
-            "comments": comment_stats["current"] or 0,
-            "comments_growth_percentage": self._calculate_growth(
-                comment_stats["current"] or 0, comment_stats["previous"] or 0
-            ),
+            "likes": likes,
+            "likes_growth_percentage": self._calculate_growth(likes, likes_previous),
+            "comments": comments,
+            "comments_growth_percentage": self._calculate_growth(comments, comments_previous),
         }
 
     # ==========================
-    # BADGE METRICS
+    # EARNINGS (coins credited as income, in dollars at the cash-out rate)
     # ==========================
-    def _get_badge_metrics(self):
-        total_matches = MatchRequest.objects.filter(
-            bondmaker=self.user, status=MATCH_STATUS_ACCEPTED
-        ).count()
-        current_level = total_matches // MATCHES_PER_LEVEL + 1
-        next_badge_level = 10
-        levels_remaining = max(next_badge_level - current_level, 0)
-        return {"badge_progress_levels_remaining": levels_remaining,
-                "badge_earned": current_level
-                }
-
-    # ==========================
-    # TASK METRICS
-    # ==========================
-    def _get_task_metrics(self):
-        stats = BondmakerTaskCompletion.objects.filter(bondmaker=self.user).aggregate(
-            current=Count("id", filter=Q(completed_at__gte=self.start_date)),
-            previous=Count(
-                "id",
-                filter=Q(completed_at__range=(self.previous_start, self.start_date)),
+    def _get_earning_metrics(self):
+        stats = self._earnings().aggregate(
+            current=Sum("amount", filter=Q(created_at__gte=self.start_date)),
+            previous=Sum(
+                "amount", filter=Q(created_at__gte=self.previous_start, created_at__lt=self.start_date)
             ),
         )
         current = stats["current"] or 0
         previous = stats["previous"] or 0
         return {
+            "earnings": float(self._to_usd(current)),
+            "earnings_coins": current,
+            "earnings_growth_percentage": self._calculate_growth(current, previous),
+        }
+
+    # ==========================
+    # TASKS
+    # ==========================
+    def _get_task_metrics(self):
+        current, previous = self._current_and_previous(self._tasks(), "completed_at")
+        return {
             "completed_tasks": current,
-            "completed_tasks_growth_percentage": self._calculate_growth(
-                current, previous
-            ),
+            "completed_tasks_growth_percentage": self._calculate_growth(current, previous),
         }
 
     # ==========================
     # CHART DATA
     # ==========================
     def _get_chart_data(self):
-        monthly_matches = (
-            MatchRequest.objects.filter(
-                bondmaker=self.user, status=MATCH_STATUS_ACCEPTED
-            )
-            .annotate(month=TruncMonth("created_at"))
-            .values("month")
-            .annotate(total=Count("id"))
-            .order_by("month")
-        )
-        return [
-            {"month": entry["month"].strftime("%b"), "matches": entry["total"]}
-            for entry in monthly_matches
+        """CHART_POINTS points covering the period, oldest first. Each point
+        holds every charted metric for its slice of days, so the app can chart
+        whichever metric card is selected without asking again."""
+        step = max(1, self.days // CHART_POINTS)
+        today = timezone.localdate(self.now)
+        first_day = today - timedelta(days=step * CHART_POINTS - 1)
+        since = timezone.make_aware(datetime.combine(first_day, time.min))
+
+        series = {
+            "matches": self._daily(self._accepted_matches(), "at", since),
+            "likes": self._daily(self._likes(), "created_at", since),
+            "comments": self._daily(self._comments(), "created_at", since),
+            "new_followers": self._daily(self._follows(), "start_date", since),
+            "completed_tasks": self._daily(self._tasks(), "completed_at", since),
+            "earnings": self._daily(self._earnings(), "created_at", since, total=Sum("amount")),
+        }
+
+        points = [
+            {"date": (first_day + timedelta(days=i * step)).isoformat(), **{name: 0 for name in series}}
+            for i in range(CHART_POINTS)
         ]
+        for name, by_day in series.items():
+            for day, value in by_day.items():
+                index = (day - first_day).days // step
+                if 0 <= index < CHART_POINTS:
+                    points[index][name] += value or 0
+        for point in points:
+            point["earnings"] = float(self._to_usd(point["earnings"]))
+        return points
+
+    @staticmethod
+    def _daily(qs, field, since, total=None):
+        """{day: count (or total)} for rows whose field falls on or after since."""
+        rows = (
+            qs.filter(**{f"{field}__gte": since})
+            .annotate(day=TruncDate(field))
+            .values("day")
+            .annotate(value=total or Count("pk"))
+            .order_by()
+        )
+        return {row["day"]: row["value"] for row in rows}
 
     # ==========================
     # UTILITIES
     # ==========================
+    def _to_usd(self, coins) -> Decimal:
+        if not coins:
+            return Decimal("0")
+        if not hasattr(self, "_rate"):
+            self._rate = PlatformSettings.current().coin_cash_rate_usd
+        return (Decimal(coins) * self._rate).quantize(Decimal("0.01"))
+
     def _calculate_growth(self, current, previous):
         if previous == 0:
             return 100 if current > 0 else 0
         return round(((current - previous) / previous) * 100, 2)
 
     def _generate_cache_key(self):
-        return f"bondmaker_analytics_{self.user.id}_{self.days}"
+        return _analytics_cache_key(self.user.id, self.days)
 
     def clear_cache(self):
-        """Clear cached analytics (useful for signals)."""
-        cache.delete(self._generate_cache_key())
+        clear_bondmaker_analytics_cache(self.user.id)
+
+
+def _analytics_cache_key(user_id, days):
+    return f"bondmaker_analytics_{user_id}_{days}"
+
+
+def clear_bondmaker_analytics_cache(user_id):
+    """Drop every period's cached analytics for this bondmaker."""
+    cache.delete_many([_analytics_cache_key(user_id, days) for days in ALLOWED_PERIODS])
 
 
 # ---------------------------------------------------------------------------

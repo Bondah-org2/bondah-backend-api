@@ -21,7 +21,7 @@ from django.utils import timezone
 
 from dating.models import Visibility
 from dating.tasks import notify_user
-from . import updates_service, wallet_service
+from . import bondmaker_activity, updates_service, wallet_service
 
 PRIVATE_COST = 10
 PRIVATE_RENEWAL_COST = 5
@@ -113,6 +113,7 @@ class VisibilityService:
             visibility.save(update_fields=[
                 "renewal_status", "renewal_requested_at", "renewal_hold_transaction", "updated_at",
             ])
+            bondmaker_activity.visibility_request(visibility, is_renewal=True)
 
             _notify(
                 visibility.bondmaker_id,
