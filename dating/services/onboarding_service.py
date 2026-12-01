@@ -255,7 +255,9 @@ def review_application(app_id: int, action: str, admin, note: str = "", redo_ide
 
     with transaction.atomic():
         app = (
-            BondmakerApplication.objects.select_for_update()
+            # Lock only the application: selfie is a nullable outer join,
+            # which Postgres refuses to lock
+            BondmakerApplication.objects.select_for_update(of=("self",))
             .select_related("user", "document", "selfie")
             .get(pk=app_id)
         )

@@ -111,7 +111,9 @@ def review_report(content_report: PostReport, action: str, admin, note: str = ""
     status_for = {"review": "reviewed", "resolve": "resolved", "dismiss": "dismissed"}
     with transaction.atomic():
         r = (
-            PostReport.objects.select_for_update()
+            # Lock only the report: post/comment are nullable outer joins,
+            # which Postgres refuses to lock
+            PostReport.objects.select_for_update(of=("self",))
             .select_related("reported_user", "post", "comment")
             .get(pk=content_report.pk)
         )
