@@ -1,3 +1,4 @@
+from ..permissions import bondmaker_refusal
 from rest_framework.response import Response
 from rest_framework import status, viewsets
 from rest_framework import generics
@@ -117,8 +118,9 @@ class PostViewSet(viewsets.ModelViewSet):
         return PostSerializer
 
     def perform_create(self, serializer):
-        if not self.request.user.is_matchmaker:
-            raise PermissionDenied("Only bondmakers can create posts.")
+        refusal = bondmaker_refusal(self.request.user)
+        if refusal:
+            raise PermissionDenied(refusal)
         serializer.save(author=self.request.user)
 
     def _own(self, post):

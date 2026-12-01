@@ -1,3 +1,4 @@
+from ..permissions import IsApprovedBondmaker
 from datetime import timedelta
 from rest_framework.response import Response
 from rest_framework import status
@@ -36,7 +37,7 @@ class ApproveVisibilityView(generics.UpdateAPIView):
     """Bondmaker approves or declines a request or a renewal: {"status": "approved"|"rejected"}."""
 
     serializer_class = ApproveVisibilitySerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsApprovedBondmaker]
 
     def get_queryset(self):
         return Visibility.objects.filter(
@@ -62,7 +63,7 @@ class PendingVisibilityListView(generics.ListAPIView):
     """Requests and renewals waiting for this bondmaker, newest first."""
 
     serializer_class = PendingVisibilitySerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsApprovedBondmaker]
     pagination_class = ActivityFeedPagination
 
     def get_queryset(self):

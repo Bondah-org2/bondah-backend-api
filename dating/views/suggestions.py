@@ -1,5 +1,7 @@
 """Bondmaker Explore, the client picker and match suggestions (rebuild phase 5)."""
 
+from ..permissions import bondmaker_refusal
+
 from django.core.exceptions import ValidationError
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, status
@@ -29,8 +31,9 @@ class ExplorePagination(CursorPagination):
 
 
 def _require_bondmaker(user):
-    if not user.is_matchmaker:
-        raise PermissionDenied("Only bondmakers can do this.")
+    refusal = bondmaker_refusal(user)
+    if refusal:
+        raise PermissionDenied(refusal)
 
 
 @extend_schema(tags=["Bondmaker"])

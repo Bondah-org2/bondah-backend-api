@@ -100,3 +100,28 @@ class AccountStatusChange(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["user", "-created_at"])]
+
+
+class BondmakerAgreementAcceptance(models.Model):
+    """A bondmaker accepting one version of the Bondmaker Agreement.
+
+    Rows are never edited or deleted: they are the record of who agreed to
+    what, when and from where. A new agreement version needs a new row.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="bondmaker_agreements"
+    )
+    version = models.CharField(max_length=32)
+    accepted_at = models.DateTimeField(auto_now_add=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.CharField(max_length=300, blank=True, default="")
+
+    class Meta:
+        ordering = ["-accepted_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["user", "version"], name="one_acceptance_per_agreement_version"),
+        ]
+
+    def __str__(self):
+        return f"{self.user_id} accepted {self.version}"

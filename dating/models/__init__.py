@@ -1,6 +1,6 @@
 from .activity import Activity
 from .health import AccountHealth, HealthFlag, Strike
-from .onboarding import AccountStatusChange, BondmakerApplication
+from .onboarding import AccountStatusChange, BondmakerAgreementAcceptance, BondmakerApplication
 from .bondcoin import (
     BondcoinPackage,
     WalletTransaction,
@@ -199,6 +199,7 @@ __all__ = [
     "Strike",
     "BondmakerApplication",
     "AccountStatusChange",
+    "BondmakerAgreementAcceptance",
     # Username
     "UsernameValidation",
     "validate_username_format",

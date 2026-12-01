@@ -132,6 +132,10 @@ def clean_destination(method: str, destination: dict) -> dict:
 def request_withdrawal(*, user, method: str, coins: int, destination: dict, otp_code: str) -> Withdrawal:
     if not user.is_matchmaker:
         raise NotABondmaker("Only bondmakers can withdraw. Coins can be spent in the app.")
+    from .onboarding_service import agreement_accepted
+
+    if not agreement_accepted(user):
+        raise NotABondmaker("Accept the Bondmaker Agreement before withdrawing.")
     settings_row = PlatformSettings.current()
     if not settings_row.withdrawals_open:
         raise WithdrawalsClosed("Withdrawals aren't open yet.")

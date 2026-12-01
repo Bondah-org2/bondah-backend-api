@@ -136,13 +136,36 @@ class HasAdminPermission(BasePermission):
         return admin_flags(request.user).get(self.permission_field, False)
 
 
-class IsApprovedBondmaker(BasePermission):
-    """Approved by Team Bondah. Choosing bondmaker mode alone is not enough."""
+BONDMAKERS_ONLY = {"detail": "Only approved bondmakers can do this.", "code": "bondmakers_only"}
+AGREEMENT_REQUIRED = {
+    "detail": "Accept the Bondmaker Agreement to continue as a bondmaker.",
+    "code": "bondmaker_agreement_required",
+}
 
-    message = {"detail": "Only approved bondmakers can do this.", "code": "bondmakers_only"}
+
+def bondmaker_refusal(user):
+    """None when this person may act as a bondmaker, else the error body."""
+    from .services.onboarding_service import agreement_accepted
+
+    if not (user and user.is_authenticated and user.is_matchmaker):
+        return BONDMAKERS_ONLY
+    if not agreement_accepted(user):
+        return AGREEMENT_REQUIRED
+    return None
+
+
+class IsApprovedBondmaker(BasePermission):
+    """Approved by Team Bondah and signed the current Bondmaker Agreement.
+    Choosing bondmaker mode alone is not enough."""
+
+    message = BONDMAKERS_ONLY
 
     def has_permission(self, request, view):
-        return bool(request.user and request.user.is_authenticated and request.user.is_matchmaker)
+        refusal = bondmaker_refusal(request.user)
+        if refusal:
+            self.message = refusal
+            return False
+        return True
 
 
 class CanViewApplications(HasAdminPermission):

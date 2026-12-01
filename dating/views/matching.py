@@ -1,3 +1,4 @@
+from ..permissions import IsApprovedBondmaker
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework import generics
@@ -91,7 +92,7 @@ class MatchRequestCreateView(generics.GenericAPIView):
 class MatchQueueView(generics.ListAPIView):
     """Pending match requests awaiting this bondmaker's approve/reject decision."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsApprovedBondmaker]
     serializer_class = MatchQueueSerializer
     pagination_class = ActivityFeedPagination
 
@@ -143,7 +144,7 @@ class SentLikesView(generics.ListAPIView):
     )
 # Bondmaker Accept/Reject View for match Request
 class BondmakerMatchActionView(generics.GenericAPIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsApprovedBondmaker]
     serializer_class = BondmakerMatchActionSerializer
 
     @extend_schema(

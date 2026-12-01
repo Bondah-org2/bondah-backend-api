@@ -35,6 +35,39 @@ class OnboardingStateView(APIView):
         return Response(onboarding_service.state(request.user))
 
 
+class AgreementAcceptSerializer(serializers.Serializer):
+    version = serializers.CharField(max_length=32)
+
+
+def _client_ip(request):
+    # Behind nginx: the first address in X-Forwarded-For is the phone
+    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
+    ip = forwarded.split(",")[0].strip() if forwarded else request.META.get("REMOTE_ADDR")
+    return ip or None
+
+
+@extend_schema(tags=["Onboarding"], request=AgreementAcceptSerializer)
+class BondmakerAgreementView(APIView):
+    """POST: I accept this version of the Bondmaker Agreement. Answers with my onboarding state."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = AgreementAcceptSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            onboarding_service.accept_agreement(
+                request.user,
+                serializer.validated_data["version"],
+                ip_address=_client_ip(request),
+                user_agent=request.META.get("HTTP_USER_AGENT", ""),
+            )
+        except OnboardingError as exc:
+            code = status.HTTP_409_CONFLICT if exc.code == "agreement_outdated" else status.HTTP_403_FORBIDDEN
+            return _error(exc, code)
+        return Response({"onboarding": onboarding_service.state(request.user)})
+
+
 @extend_schema(tags=["Onboarding"])
 class MyApplicationView(APIView):
     """GET my latest bondmaker application and what is still missing. POST submits it."""

@@ -16,6 +16,8 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from dating.services.onboarding_service import BONDMAKER_AGREEMENT_VERSION
+from dating.models import BondmakerAgreementAcceptance
 from dating.models import Chat, DocumentVerification, MediaUpload, Message, Post
 from dating.renderers import sign_media_refs
 from dating.services import media_rules, media_storage
@@ -427,6 +429,8 @@ class PostMediaTests(MediaTestMixin, APITestCase):
         super().setUp()
         User.objects.filter(pk=self.alice.pk).update(is_matchmaker=True)
         self.alice.refresh_from_db()
+        # update() skips the save hook that signs the Bondmaker Agreement for test bondmakers
+        BondmakerAgreementAcceptance.objects.create(user=self.alice, version=BONDMAKER_AGREEMENT_VERSION)
 
     def test_post_videos_round_trip_as_lists(self):
         image = self.upload(self.alice, "post_image")

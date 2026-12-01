@@ -2,6 +2,7 @@ from django.contrib import admin
 from .models import (
     User,
     AccountStatusChange,
+    BondmakerAgreementAcceptance,
     BondmakerApplication,
     NewsletterSubscriber,
     PuzzleVerification,
@@ -1585,4 +1586,23 @@ class RevenueCatEventAdmin(admin.ModelAdmin):
         return False
 
     def has_change_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(BondmakerAgreementAcceptance)
+class BondmakerAgreementAcceptanceAdmin(admin.ModelAdmin):
+    """Read-only record of who signed which Bondmaker Agreement version."""
+
+    list_display = ("id", "user", "version", "accepted_at", "ip_address")
+    list_filter = ("version",)
+    search_fields = ("user__email", "user__name")
+    readonly_fields = ("user", "version", "accepted_at", "ip_address", "user_agent")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
         return False

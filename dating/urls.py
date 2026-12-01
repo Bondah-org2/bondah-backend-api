@@ -857,6 +857,11 @@ urlpatterns = [
     path("onboarding/state/", onboarding_views.OnboardingStateView.as_view(), name="onboarding-state"),
     path("bondmaker/application/", onboarding_views.MyApplicationView.as_view(), name="my-bondmaker-application"),
     path(
+        "onboarding/bondmaker-agreement/",
+        onboarding_views.BondmakerAgreementView.as_view(),
+        name="bondmaker-agreement",
+    ),
+    path(
         "admin/bondmakers/",
         AdminBondmakerListView.as_view(),
         name="admin-bondmaker-list",

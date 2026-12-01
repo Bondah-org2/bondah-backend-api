@@ -628,7 +628,7 @@ class BondmakerAnalyticsView(generics.GenericAPIView):
     )
 class BondmakerAcceptedMatchesView(generics.ListAPIView):
     serializer_class = MatchedUserSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsApprovedBondmaker]
     pagination_class = BondmakerPagination
 
     def get_queryset(self):

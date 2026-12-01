@@ -32,6 +32,7 @@ from django.utils import timezone
 
 from ..models import (
     AccountStatusChange,
+    BondmakerAgreementAcceptance,
     BondmakerApplication,
     DocumentVerification,
     SelfieVerification,
@@ -350,6 +351,39 @@ def application_payload(app: BondmakerApplication | None, now=None) -> dict | No
     }
 
 
+# ------------------------------------------------------ bondmaker agreement
+
+# Bump when the Bondmaker Agreement text changes: every bondmaker must accept
+# the new version before acting as a bondmaker again. The app shows the text
+# for this version and sends it back on acceptance.
+BONDMAKER_AGREEMENT_VERSION = "2026-12-01"
+
+
+def agreement_accepted(user) -> bool:
+    return BondmakerAgreementAcceptance.objects.filter(
+        user=user, version=BONDMAKER_AGREEMENT_VERSION
+    ).exists()
+
+
+def can_act_as_bondmaker(user) -> bool:
+    """Approved by Team Bondah and accepted the current Bondmaker Agreement."""
+    return bool(user.is_authenticated and user.is_matchmaker and agreement_accepted(user))
+
+
+def accept_agreement(user, version: str, *, ip_address=None, user_agent: str = "") -> None:
+    if not user.is_matchmaker:
+        raise OnboardingError("not_a_bondmaker", "Only approved bondmakers sign the Bondmaker Agreement.")
+    if version != BONDMAKER_AGREEMENT_VERSION:
+        raise OnboardingError(
+            "agreement_outdated", "The Bondmaker Agreement has changed. Please read the new version."
+        )
+    BondmakerAgreementAcceptance.objects.get_or_create(
+        user=user,
+        version=version,
+        defaults={"ip_address": ip_address, "user_agent": (user_agent or "")[:300]},
+    )
+
+
 # ------------------------------------------------------------------- state
 
 def active_mode(user, role: str | None, seeker_complete: bool) -> str | None:
@@ -389,6 +423,11 @@ def state(user, now=None) -> dict:
     if next_step == "app" and mode is None:
         next_step = "seeker_setup"
 
+    # Approved bondmakers sign the current agreement before bondmaker mode opens
+    accepted = user.is_matchmaker and agreement_accepted(user)
+    if next_step == "app" and mode == "bondmaker" and not accepted:
+        next_step = "bondmaker_agreement"
+
     payload = {
         "next": next_step,
         "selected_role": role,
@@ -400,6 +439,9 @@ def state(user, now=None) -> dict:
         },
         "seeker_profile": {"complete": seeker_complete, "missing": missing},
         "bondmaker_application": application,
+        "bondmaker_agreement": (
+            {"version": BONDMAKER_AGREEMENT_VERSION, "accepted": accepted} if user.is_matchmaker else None
+        ),
     }
     # Anyone working toward an application (also a seeker applying from inside
     # the app) gets the list, so the app opens the first unfinished step
