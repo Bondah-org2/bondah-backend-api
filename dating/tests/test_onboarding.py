@@ -238,6 +238,16 @@ class ApplicationTests(Fixture):
         self.assertEqual((s["next"], s["active_mode"]), ("app", "bondmaker"))
         self.assertEqual(self.review(app, "approve").status_code, 409)
 
+    def test_approve_lists_the_bondmaker_on_the_health_page(self):
+        from dating.models import AccountHealth
+
+        complete_application(self.user)
+        self.submit()
+        app = BondmakerApplication.objects.get(user=self.user)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.review(app, "approve").status_code, 200)
+        self.assertTrue(AccountHealth.objects.filter(user=self.user).exists())
+
     def test_reject_waits_30_days_before_a_new_application(self):
         complete_application(self.user)
         self.submit()

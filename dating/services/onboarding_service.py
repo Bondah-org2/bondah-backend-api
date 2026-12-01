@@ -311,6 +311,15 @@ def review_application(app_id: int, action: str, admin, note: str = "", redo_ide
         data = {"type": "bondmaker_application", "status": app.status, "application_id": app.id}
 
         def _after_commit():
+            if action == "approve":
+                # A health record straight away, so the new bondmaker is listed on
+                # the admin Health page without waiting for the hourly recompute
+                try:
+                    from . import health_service
+
+                    health_service.health_for(user)
+                except Exception:
+                    logger.error("Health record for new bondmaker %s not created", user.id, exc_info=True)
             notify_user.delay(user_id=user.id, title=title, message=message, data=data)
             try:
                 if action == "approve":
