@@ -6,7 +6,7 @@ from django.shortcuts import get_object_or_404
 from ..pagination import ActivityFeedPagination
 from django.db.models import Exists, F, OuterRef
 from django.utils import timezone
-from ..services import feed_service
+from ..services import daily_tasks, feed_service
 from ..permissions import IsBondmakerOrReadOnly
 from ..models import Activity, Post, PostComment, PostInteraction, PostReport, BondmakerSubscription, CommentInteraction
 from rest_framework import serializers
@@ -122,6 +122,7 @@ class PostViewSet(viewsets.ModelViewSet):
         if refusal:
             raise PermissionDenied(refusal)
         serializer.save(author=self.request.user)
+        daily_tasks.record(self.request.user, daily_tasks.POST_STORY)
 
     def _own(self, post):
         if post.author_id != self.request.user.id:

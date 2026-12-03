@@ -19,7 +19,7 @@ from ..serializers.suggestions import (
     ExploreSeekerSerializer,
     SuggestedMatchSerializer,
 )
-from ..services import suggestion_service
+from ..services import daily_tasks, suggestion_service
 from ..services.wallet_service import InsufficientFunds
 
 
@@ -126,6 +126,7 @@ class BondmakerSuggestionView(APIView):
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        daily_tasks.record(request.user, daily_tasks.SEND_SUGGESTIONS)
         return Response(
             {"created": created, "skipped_client_ids": skipped}, status=status.HTTP_201_CREATED
         )

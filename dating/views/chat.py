@@ -29,7 +29,7 @@ from ..serializers import (
     MessageSerializer,
     TypingSerializer,
 )
-from ..services import chat_service, match_service, presence
+from ..services import chat_service, daily_tasks, match_service, presence
 from ..tasks import send_chat_message_push
 
 chat_logger = logging.getLogger("dating.chat")
@@ -239,6 +239,8 @@ class SendMessageView(generics.CreateAPIView):
 
         if created:
             transaction.on_commit(partial(_queue_chat_push, message.id))
+            if chat.chat_type == "matchmaker_intro":
+                daily_tasks.record(request.user, daily_tasks.FOLLOW_UP)
         presence.touch(request.user.id, viewing_chat_id=chat.id)
 
         return Response(

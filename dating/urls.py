@@ -5,6 +5,7 @@ from .media_views import (
 )
 from django.urls import path, include
 from .views import withdrawals as withdrawal_views
+from .views import daily_tasks as daily_task_views
 from .views import health as health_views
 from .views import onboarding as onboarding_views
 from .views import liveness as liveness_views
@@ -1045,6 +1046,17 @@ urlpatterns = [
         name="specialisation-categories",
     ),
     # Bondmaker dashboard
+    path("bondmaker/daily-tasks/", daily_task_views.DailyTasksView.as_view(), name="daily-tasks"),
+    path(
+        "bondmaker/daily-tasks/profile-reviewed/",
+        daily_task_views.ProfileReviewedView.as_view(),
+        name="daily-tasks-profile-reviewed",
+    ),
+    path(
+        "bondmaker/daily-tasks/invite-shared/",
+        daily_task_views.InviteSharedView.as_view(),
+        name="daily-tasks-invite-shared",
+    ),
     path(
         "bondmaker/dashboard/",
         BondmakerDashboardView.as_view(),

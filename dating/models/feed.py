@@ -583,12 +583,18 @@ class BondmakerTaskCompletion(models.Model):
     )
     task_name = models.CharField(max_length=255)
     completed_at = models.DateTimeField(auto_now_add=True)
-    period_start = models.DateField()  # optional, for grouping by day/week
+    period_start = models.DateField(help_text="The UTC day the task belongs to")
 
     class Meta:
         ordering = ["-completed_at"]
         indexes = [
             models.Index(fields=["bondmaker", "completed_at"]),
+            models.Index(fields=["bondmaker", "period_start"], name="idx_task_bondmaker_day"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["bondmaker", "task_name", "period_start"], name="one_completion_per_task_and_day"
+            ),
         ]
 
 

@@ -11,7 +11,7 @@ from ..models import Activity, DeviceRegistration, UserRoleSelection, DocumentVe
 from django.contrib.auth import get_user_model
 from ..serializers import AccountDeletionSerializer, PreferencesSerializer, LanguageSettingsSerializer, UserProfileDetailSerializer, DeviceRegistrationSerializer, NotificationSettingsSerializer, UsernameUpdateSerializer, UserSecurityQuestionSerializer, UserSecurityQuestionCreateSerializer, UserSocialHandleSerializer, UserSocialHandleCreateSerializer, UserInterestSerializer, UserRoleSelectionSerializer, UserRoleStatusSerializer, StaticUserProfileSerializer
 from ..location_utils import calculate_match_score
-from ..services import account_service
+from ..services import account_service, daily_tasks
 from drf_spectacular.utils import extend_schema_view, OpenApiResponse
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from drf_spectacular.utils import extend_schema
@@ -424,6 +424,8 @@ class UserProfileDetailView(generics.RetrieveAPIView):
                     "viewer_username": request.user.name,
                 },
             )
+        if first_view:
+            daily_tasks.record(request.user, daily_tasks.REVIEW_PROFILES)
 
         return Response(data)
 
