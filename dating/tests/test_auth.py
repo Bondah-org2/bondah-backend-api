@@ -660,8 +660,9 @@ class VerifyAgeViewTests(APITestCase):
 
     def test_exactly_18_accepted(self):
         """A user who turns exactly 18 today is accepted."""
-        from datetime import date
-        exactly_18 = date.today().replace(year=date.today().year - 18)
+        from django.utils import timezone
+        today = timezone.localdate()  # the server's day, not this computer's
+        exactly_18 = today.replace(year=today.year - 18)
         response = self.client.post(
             self.url,
             {"registration_token": self.valid_token, "date_of_birth": str(exactly_18)},
