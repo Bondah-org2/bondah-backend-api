@@ -47,7 +47,14 @@ class SeedTests(TestCase):
         for category in GiftCategory.objects.all():
             self.assertEqual(category.gifts.filter(slug__isnull=False).count(), 8)
         self.assertEqual(VirtualGift.objects.filter(slug__in=SEEDED_SLUGS).count(), 24)
-        self.assertEqual(VirtualGift.objects.get(slug="private-jet").cost_bondcoins, 300)
+        self.assertEqual(VirtualGift.objects.get(slug="private-jet").cost_bondcoins, 200)
+
+    def test_price_correction_keeps_admin_prices(self):
+        VirtualGift.objects.filter(slug="crown").update(cost_bondcoins=90)
+        VirtualGift.objects.filter(slug="ruby").update(cost_bondcoins=77)
+        importlib.import_module("dating.migrations.0095_design_gift_prices").correct_prices(django_apps, None)
+        self.assertEqual(VirtualGift.objects.get(slug="crown").cost_bondcoins, 50)
+        self.assertEqual(VirtualGift.objects.get(slug="ruby").cost_bondcoins, 77)
 
     def test_rerun_keeps_admin_edits_and_adds_nothing(self):
         VirtualGift.objects.filter(slug="rose-charm").update(cost_bondcoins=99, is_active=False)
