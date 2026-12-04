@@ -1,13 +1,14 @@
 """Root URL configuration: health check, admin, /api/v1/ and API docs."""
 
 from django.contrib import admin
-from django.urls import path, include
+from django.urls import path, include, re_path
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 from django.views import View
 from django.conf import settings
 from django.conf.urls.static import static
+from dating.views.links import open_bondmaker
 from drf_spectacular.views import (
     SpectacularAPIView,
     SpectacularSwaggerView,
@@ -55,6 +56,8 @@ urlpatterns = [
     # Root and Health
     path("", api_home),
     path("health/", HealthCheckView.as_view(), name="health-check"),
+    # Shared bondmaker links (bondah.org/bondmaker/... redirects here)
+    re_path(r"^bondmaker/@?(?P<username>[A-Za-z0-9_]{3,30})/?$", open_bondmaker, name="open-bondmaker"),
     # Admin
     path("admin/", admin.site.urls),
     # API v1

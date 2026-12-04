@@ -1,6 +1,7 @@
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework import generics
+from django.http import Http404
 from django.utils import timezone
 from datetime import timedelta
 from ..pagination import BondmakerPagination, BondmakerPublicPagination, PendingRequestListPagination, BondmakerSearchPagination
@@ -31,6 +32,38 @@ from rest_framework.exceptions import PermissionDenied
 from django.db.models import BooleanField, Count, Value
 
 User = get_user_model()
+
+
+def public_bondmakers():
+    """Verified bondmakers anyone signed in may look at."""
+    return (
+        User.objects.filter(
+            is_matchmaker=True,
+            document_verifications__status="approved",
+            document_verifications__is_authentic=True,
+        )
+        # Restricted and Suspended bondmakers are hidden from love seekers.
+        .exclude(account_health__tier__in=HIDDEN_TIERS)
+        .distinct()
+        .prefetch_related("document_verifications", "specialisations")
+    )
+
+
+@extend_schema(tags=["Bondmaker"])
+class BondmakerByUsernameView(generics.RetrieveAPIView):
+    """The public profile behind a shared bondah.org/bondmaker/<username> link."""
+
+    serializer_class = PublicBondmakerProfileSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_object(self):
+        qs = public_bondmakers().annotate(verified=Value(True, output_field=BooleanField()))
+        username = self.kwargs["username"]
+        # Usernames are unique by exact spelling; links get retyped in any case
+        found = qs.filter(username=username).first() or qs.filter(username__iexact=username).order_by("id").first()
+        if found is None:
+            raise Http404
+        return found
 
 
 @extend_schema(
@@ -105,18 +138,7 @@ class PublicBondmakerListView(generics.ListAPIView):
     def get_queryset(self):
         user = self.request.user
 
-        qs = (
-            User.objects.filter(
-                is_matchmaker=True,
-                document_verifications__status="approved",
-                document_verifications__is_authentic=True,
-            )
-            .exclude(id=user.id)
-            # Restricted and Suspended bondmakers are hidden from love seekers.
-            .exclude(account_health__tier__in=HIDDEN_TIERS)
-            .distinct()
-            .prefetch_related("document_verifications", "specialisations")
-        )
+        qs = public_bondmakers().exclude(id=user.id)
 
         # Accepted matches (popularity). distinct=True because the
         # document_verifications join above can repeat a bondmaker's rows.
