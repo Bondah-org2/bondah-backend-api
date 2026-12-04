@@ -7,7 +7,8 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from dating.models import SuggestedMatch, UserVerificationStatus, Visibility
+from dating.models import MatchRequest, Report, SuggestedMatch, UserVerificationStatus, Visibility
+from dating.services import match_service, wallet_service
 
 from .base import TEST_OVERRIDES
 
@@ -62,3 +63,50 @@ class SeekerPublicProfileTests(APITestCase):
         person = response.data["results"][0]["suggested_user"]
         self.assertEqual(person["id"], self.suggested.id)
         self.assertIs(person["verified"], True)
+
+    def _standing(self, user):
+        data = self._get(user).data
+        return data["is_public"], data["request_status"], data["suggestion_id"]
+
+    def test_where_i_stand_with_the_person(self):
+        suggestion = SuggestedMatch.objects.get()
+        self.assertEqual(self._standing(self.public), (True, None, None))
+        self.assertEqual(self._standing(self.suggested), (False, None, suggestion.id))
+        SuggestedMatch.objects.update(status="passed")
+        self.assertEqual(self._standing(self.suggested), (False, None, None))
+
+    def test_request_status_follows_the_like(self):
+        wallet_service.credit(self.viewer, 1, kind="test_credit", idempotency_key="test:like")
+        liked = self.client.post(
+            reverse("user-interaction"), {"target_user": self.public.id, "interaction_type": "like"}, format="json"
+        )
+        self.assertEqual(liked.status_code, 201, liked.data)
+        self.assertEqual(self._standing(self.public)[1], "pending")
+
+        match_service.accept_match_request(MatchRequest.objects.get().id)
+        self.assertEqual(self._standing(self.public)[1], "matched")
+        # The other side of the match sees it too
+        Visibility.objects.create(
+            owner=self.viewer, bondmaker=self.bondmaker, visibility="public", status="approved",
+            expires_at=timezone.now() + timedelta(days=10),
+        )
+        self.client.force_authenticate(self.public)
+        self.assertEqual(self._standing(self.viewer)[1], "matched")
+
+    def test_a_declined_like_can_be_sent_again(self):
+        wallet_service.credit(self.viewer, 1, kind="test_credit", idempotency_key="test:like")
+        match_service.create_match_request(
+            requester=self.viewer, bondmaker=self.bondmaker, target_user=self.public, coins=1
+        )
+        match_service.reject_match_request(MatchRequest.objects.get().id)
+        self.assertIsNone(self._standing(self.public)[1])
+
+    def test_report_a_seeker(self):
+        def report(user):
+            return self.client.post(reverse("report-seeker", args=[user.id]), {"reason": "harassment"}, format="json")
+
+        self.assertEqual(report(self.public).status_code, 201)
+        self.assertEqual(report(self.public).status_code, 200)
+        self.assertEqual(Report.objects.get().reported_user, self.public)
+        self.assertEqual(report(self.bondmaker).status_code, 404)
+        self.assertEqual(report(self.viewer).status_code, 400)

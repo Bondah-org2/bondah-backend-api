@@ -1,6 +1,6 @@
 """Recommended profiles for a love seeker ("Explore more profile")."""
 
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, inline_serializer
@@ -9,8 +9,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ..models import SuggestedMatch, User, Visibility
-from ..serializers.users import PublicSeekerProfileSerializer, has_verified_badge
+from ..models import SuggestedMatch, User, UserMatch, Visibility
+from ..serializers.users import SeekerProfilePageSerializer, has_verified_badge
 from ..services import recommendation_service
 
 
@@ -69,7 +69,7 @@ class SeekerPublicProfileView(generics.RetrieveAPIView):
     or someone a bondmaker suggested to me. Anyone else is a 404."""
 
     permission_classes = [IsAuthenticated]
-    serializer_class = PublicSeekerProfileSerializer
+    serializer_class = SeekerProfilePageSerializer
 
     def get_object(self):
         viewer = self.request.user
@@ -78,10 +78,22 @@ class SeekerPublicProfileView(generics.RetrieveAPIView):
             expires_at__gt=timezone.now(),
         )
         suggested_to_me = SuggestedMatch.objects.filter(user=viewer, suggested_user=OuterRef("pk"))
+        matched = UserMatch.objects.filter(
+            Q(user1=viewer, user2=OuterRef("pk")) | Q(user1=OuterRef("pk"), user2=viewer), status="matched"
+        )
+        requested = UserMatch.objects.filter(
+            user1=viewer, user2=OuterRef("pk"), match_request__status="pending"
+        )
         qs = (
             User.objects.filter(pk=self.kwargs["pk"], is_active=True, is_matchmaker=False)
             .exclude(pk=viewer.pk)
             .filter(Exists(public_now) | Exists(suggested_to_me))
+            .annotate(
+                is_public=Exists(public_now),
+                is_matched=Exists(matched),
+                is_requested=Exists(requested),
+                suggestion_id=suggested_to_me.filter(status="pending").order_by("-id").values("id")[:1],
+            )
             .select_related("verification_status")
         )
         return get_object_or_404(qs)

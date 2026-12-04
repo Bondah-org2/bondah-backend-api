@@ -106,15 +106,16 @@ class ReportBondmakerView(APIView):
 
     permission_classes = [IsAuthenticated]
     throttle_scope = "report_write"
+    reports_bondmakers = True
 
     def post(self, request, pk):
-        # Any bondmaker, also one already hidden from love seekers
-        bondmaker = get_object_or_404(User, pk=pk, is_matchmaker=True)
+        # Also someone already hidden from love seekers
+        person = get_object_or_404(User, pk=pk, is_matchmaker=self.reports_bondmakers)
         body = ReportBondmakerSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         try:
             _, created = health_service.report_person(
-                reporter=request.user, person=bondmaker, **body.validated_data
+                reporter=request.user, person=person, **body.validated_data
             )
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -122,6 +123,12 @@ class ReportBondmakerView(APIView):
             {"reported": True, "already": not created},
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
+
+
+class ReportSeekerView(ReportBondmakerView):
+    """POST users/<id>/report/ {reason, description}: the same, for a love seeker."""
+
+    reports_bondmakers = False
 
 
 @extend_schema(

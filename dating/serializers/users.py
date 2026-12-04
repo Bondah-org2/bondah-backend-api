@@ -42,6 +42,26 @@ class PublicSeekerProfileSerializer(serializers.ModelSerializer):
         return has_verified_badge(obj)
 
 
+class SeekerProfilePageSerializer(PublicSeekerProfileSerializer):
+    """One profile, with where I stand with the person. Annotated by the view."""
+
+    # False for someone only suggested to me: they must not be shared around
+    is_public = serializers.BooleanField(read_only=True)
+    request_status = serializers.SerializerMethodField()
+    # My unanswered suggestion of this person; a like or pass answers it
+    suggestion_id = serializers.IntegerField(read_only=True, allow_null=True)
+
+    class Meta(PublicSeekerProfileSerializer.Meta):
+        fields = PublicSeekerProfileSerializer.Meta.fields + ["is_public", "request_status", "suggestion_id"]
+        read_only_fields = fields
+
+    def get_request_status(self, obj) -> str | None:
+        """matched, pending (my like waits for their bondmaker) or null."""
+        if obj.is_matched:
+            return "matched"
+        return "pending" if obj.is_requested else None
+
+
 class UserSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, required=False)
 

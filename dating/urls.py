@@ -10,6 +10,7 @@ from .views.bondmakers import (
     BondmakerLiveProfilesView,
     BondmakerProfilePageView,
     ReportBondmakerView,
+    ReportSeekerView,
 )
 from .views import daily_tasks as daily_task_views
 from .views import health as health_views
@@ -1046,6 +1047,7 @@ urlpatterns = [
     path("users/explore/", ExploreUsersView.as_view(), name="users-explore"),
     path("users/recommended/", RecommendedProfilesView.as_view(), name="recommended-profiles"),
     path("users/<int:pk>/public/", SeekerPublicProfileView.as_view(), name="seeker-public-profile"),
+    path("users/<int:pk>/report/", ReportSeekerView.as_view(), name="report-seeker"),
 
 
     # List of Pending Request to each Bondmaker
