@@ -2,13 +2,14 @@ from rest_framework.response import Response
 from rest_framework import status
 from rest_framework import generics
 from django.http import Http404
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from datetime import timedelta
 from ..pagination import BondmakerPagination, BondmakerPublicPagination, PendingRequestListPagination, BondmakerSearchPagination
 from django.db.models import F
-from ..models import UserMatch, BondmakerSubscription, Specialisation
+from ..models import UserMatch, BondmakerSubscription, Specialisation, Visibility
 from ..services.health_service import HIDDEN_TIERS
-from ..services import bondmaker_activity, feed_service
+from ..services import bondmaker_activity, feed_service, health_service, visibility_services
 from django.db.models import Prefetch
 
 # Bond Story posts read per bondmaker for the search result photo strip.
@@ -18,6 +19,7 @@ GENDER_FILTERS = {"male", "female"}
 from django.contrib.auth import get_user_model
 from rest_framework import filters
 from ..serializers import UserProfileDetailSerializer, PublicBondmakerProfileSerializer, BondmakerSubscriptionSerializer, SubscribeBondmakerSerializer, PendingMatchUserSerializer, BondmakerProfileUpdateSerializer, BondmakerSpecialisationSerializer, BondmakerSearchListSerializer, SpecialisationCategorySerializer, BondmakerDashboardSerializer, BondmakerAnalyticsSerializer, MatchedUserSerializer, SubscribeSerializer
+from ..serializers.bondmakers import BondmakerProfilePageSerializer, LiveProfileSerializer, ReportBondmakerSerializer
 from rest_framework import permissions
 from ..permissions import IsApprovedBondmaker
 from rest_framework.views import APIView
@@ -64,6 +66,62 @@ class BondmakerByUsernameView(generics.RetrieveAPIView):
         if found is None:
             raise Http404
         return found
+
+
+@extend_schema(tags=["Bondmaker"])
+class BondmakerProfilePageView(generics.RetrieveAPIView):
+    """bondmaker/<id>/public/: the profile page love seekers see, with its counts."""
+
+    serializer_class = BondmakerProfilePageSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_object(self):
+        bondmaker = get_object_or_404(public_bondmakers(), pk=self.kwargs["pk"])
+        bondmaker.verified = True  # public_bondmakers only holds verified ones
+        bondmaker.live_profiles_count = visibility_services.live_profiles(bondmaker, self.request.user).count()
+        bondmaker.followers_count = BondmakerSubscription.objects.filter(bondmaker=bondmaker, active=True).count()
+        return bondmaker
+
+
+@extend_schema(tags=["Bondmaker"])
+class BondmakerLiveProfilesView(generics.ListAPIView):
+    """bondmaker/<id>/live-profiles/: people publicly visible under this bondmaker."""
+
+    serializer_class = LiveProfileSerializer
+    permission_classes = [IsAuthenticated]
+    pagination_class = BondmakerPublicPagination
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return Visibility.objects.none()
+        bondmaker = get_object_or_404(public_bondmakers(), pk=self.kwargs["pk"])
+        return visibility_services.live_profiles(bondmaker, self.request.user).select_related(
+            "owner__verification_status"
+        )
+
+
+@extend_schema(tags=["Bondmaker"], request=ReportBondmakerSerializer)
+class ReportBondmakerView(APIView):
+    """POST bondmaker/<id>/report/ {reason, description}: goes to Team Bondah's reports."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "report_write"
+
+    def post(self, request, pk):
+        # Any bondmaker, also one already hidden from love seekers
+        bondmaker = get_object_or_404(User, pk=pk, is_matchmaker=True)
+        body = ReportBondmakerSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            _, created = health_service.report_person(
+                reporter=request.user, person=bondmaker, **body.validated_data
+            )
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(
+            {"reported": True, "already": not created},
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
 
 
 @extend_schema(

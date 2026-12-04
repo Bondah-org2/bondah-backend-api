@@ -17,9 +17,10 @@ from datetime import timedelta
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
-from dating.models import Visibility
+from dating.models import UserMatch, Visibility
 from dating.tasks import notify_user
 from . import bondmaker_activity, updates_service, wallet_service
 
@@ -33,6 +34,31 @@ REMIND_BEFORE = timedelta(days=3)
 
 def _notify(user_id, title, message, data):
     transaction.on_commit(lambda: notify_user.delay(user_id=user_id, title=title, message=message, data=data))
+
+
+def live_profiles(bondmaker, viewer):
+    """The people publicly visible under this bondmaker, as `viewer` may see them.
+
+    Private clients never appear or count: other love seekers must not learn
+    about them. Newest first. One row per person (owner + bondmaker is unique).
+    """
+    blocked = UserMatch.objects.filter(
+        Q(user1=viewer, user2=OuterRef("owner")) | Q(user1=OuterRef("owner"), user2=viewer),
+        status="blocked",
+    )
+    return (
+        Visibility.objects.filter(
+            bondmaker=bondmaker,
+            visibility="public",
+            status="approved",
+            expires_at__gt=timezone.now(),
+            owner__is_active=True,
+            owner__is_matchmaker=False,
+        )
+        .exclude(owner=viewer)
+        .exclude(Exists(blocked))
+        .order_by("-id")
+    )
 
 
 def has_other_active_public(owner, bondmaker) -> bool:

@@ -5,9 +5,9 @@ from django.utils import timezone
 from django.db import transaction
 from ..constants import QUESTION_UI_CONFIG
 from ..media_refs import MediaRefsMixin
-from ..models import User, UserSecurityQuestion, UserSocialHandle, BondmakerSubscription, SuggestedMatch, Visibility, Specialisation
+from ..models import User, UserSecurityQuestion, UserSocialHandle, BondmakerSubscription, SuggestedMatch, Visibility, Specialisation, Report
 from ..models.username import UsernameValidation, validate_username_format
-from .users import IdentityFieldsMixin, SimpleUserSerializer, UserSecurityQuestionDisplaySerializer, UserSecurityQuestionUpdateSerializer
+from .users import IdentityFieldsMixin, SimpleUserSerializer, UserSecurityQuestionDisplaySerializer, UserSecurityQuestionUpdateSerializer, has_verified_badge
 
 
 class BondmakerListSerializer(serializers.ModelSerializer):
@@ -90,6 +90,47 @@ class PublicBondmakerProfileSerializer(serializers.ModelSerializer):
         if not verification:
             return "not_submitted"
         return verification.status
+
+
+class BondmakerProfilePageSerializer(PublicBondmakerProfileSerializer):
+    """The bondmaker's profile page. The counts are annotated by the view."""
+
+    location = serializers.SerializerMethodField()
+    live_profiles_count = serializers.IntegerField(read_only=True)
+    followers_count = serializers.IntegerField(read_only=True)
+
+    class Meta(PublicBondmakerProfileSerializer.Meta):
+        fields = PublicBondmakerProfileSerializer.Meta.fields + [
+            "location", "live_profiles_count", "followers_count",
+        ]
+
+    def get_location(self, obj) -> str:
+        """City and country only, never a street address."""
+        return ", ".join(part for part in (obj.city, obj.country) if part) or obj.location or ""
+
+
+class LiveProfileSerializer(serializers.ModelSerializer):
+    """A seeker's card on a bondmaker's profile page (from a Visibility row)."""
+
+    id = serializers.IntegerField(source="owner_id", read_only=True)
+    name = serializers.CharField(source="owner.name", read_only=True)
+    age = serializers.IntegerField(source="owner.age", read_only=True, allow_null=True)
+    bio = serializers.CharField(source="owner.bio", read_only=True, allow_null=True)
+    profile_picture = serializers.CharField(source="owner.profile_picture", read_only=True, allow_null=True)
+    is_verified = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Visibility
+        fields = ["id", "name", "age", "bio", "profile_picture", "is_verified"]
+        read_only_fields = fields
+
+    def get_is_verified(self, obj) -> bool:
+        return has_verified_badge(obj.owner)
+
+
+class ReportBondmakerSerializer(serializers.Serializer):
+    reason = serializers.ChoiceField(choices=Report.REASON_CHOICES)
+    description = serializers.CharField(required=False, allow_blank=True, max_length=2000, default="")
 
 
 # The "About your work" step sends these two; they are stored as answers

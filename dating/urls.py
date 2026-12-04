@@ -5,7 +5,12 @@ from .media_views import (
 )
 from django.urls import path, include
 from .views import withdrawals as withdrawal_views
-from .views.bondmakers import BondmakerByUsernameView
+from .views.bondmakers import (
+    BondmakerByUsernameView,
+    BondmakerLiveProfilesView,
+    BondmakerProfilePageView,
+    ReportBondmakerView,
+)
 from .views import daily_tasks as daily_task_views
 from .views import health as health_views
 from .views import onboarding as onboarding_views
@@ -895,6 +900,10 @@ urlpatterns = [
         BondmakerProfileDetailView.as_view(),
         name="bondmaker-profile-detail",
     ),
+    # The profile page love seekers see
+    path("bondmaker/<int:pk>/public/", BondmakerProfilePageView.as_view(), name="bondmaker-profile-page"),
+    path("bondmaker/<int:pk>/live-profiles/", BondmakerLiveProfilesView.as_view(), name="bondmaker-live-profiles"),
+    path("bondmaker/<int:pk>/report/", ReportBondmakerView.as_view(), name="report-bondmaker"),
     path(
         "bondmaker/by-username/<str:username>/",
         BondmakerByUsernameView.as_view(),

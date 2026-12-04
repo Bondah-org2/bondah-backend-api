@@ -222,6 +222,30 @@ def _recent_strike(user, reason, within) -> bool:
 # ------------------------------------------------------------------ reports
 
 
+def report_person(*, reporter, person, reason: str, description: str = "") -> tuple[Report, bool]:
+    """Report someone's profile. Returns (report, created).
+
+    One open report per person: reporting again before Team Bondah has decided
+    returns the first one.
+    """
+    if person == reporter:
+        raise ValueError("You can't report yourself.")
+    with transaction.atomic():
+        # Two quick taps must not both find nothing and create two reports
+        User.objects.select_for_update().get(pk=reporter.pk)
+        existing = Report.objects.filter(
+            reporter=reporter, reported_user=person, user_match=None, status__in=("pending", "reviewed")
+        ).first()
+        if existing:
+            return existing, False
+        return (
+            Report.objects.create(
+                reporter=reporter, reported_user=person, reason=reason, description=description
+            ),
+            True,
+        )
+
+
 def review_report(report: Report, action: str, admin) -> Report:
     """action: review | resolve (upheld) | dismiss. An upheld report on a bondmaker is a strike."""
     status = {"review": "reviewed", "resolve": "resolved", "dismiss": "dismissed"}[action]
