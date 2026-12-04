@@ -38,10 +38,10 @@ class StatusAwareJWTAuthentication(JWTAuthentication):
         if status == "banned":
             raise AccountBanned({"detail": user.status_reason or AccountBanned.default_detail, "code": "account_banned"})
         if status == "restricted" and request.method not in SAFE_METHODS:
-            from .services.onboarding_service import RESTRICTED_ALLOWED_VIEWS
+            from .services.onboarding_service import restricted_may_write
 
             match = getattr(request, "resolver_match", None)
-            if not match or match.url_name not in RESTRICTED_ALLOWED_VIEWS:
+            if not match or not restricted_may_write(user, match):
                 raise AccountRestricted({
                     "detail": user.status_reason or AccountRestricted.default_detail,
                     "code": "account_restricted",

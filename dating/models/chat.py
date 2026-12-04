@@ -18,6 +18,7 @@ class Chat(models.Model):
         ("direct", "Direct Message"),
         ("matchmaker_intro", "Matchmaker Introduction"),
         ("group", "Group Chat"),
+        ("support", "Team Bondah Support"),
     ]
 
     chat_type = models.CharField(max_length=20, choices=CHAT_TYPES, default="direct")

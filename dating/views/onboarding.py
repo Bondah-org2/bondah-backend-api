@@ -13,6 +13,7 @@ from ..pagination import ActivityFeedPagination
 from ..permissions import CanApproveApplications, CanViewApplications, CanViewReports, admin_flags, admin_sections
 from ..services import onboarding_service
 from ..services.onboarding_service import OnboardingError
+from ..services.support_service import TEAM_EMAIL
 
 
 def _error(exc: OnboardingError, http_status=status.HTTP_400_BAD_REQUEST):
@@ -256,7 +257,9 @@ class AdminUserListView(generics.ListAPIView):
     pagination_class = ActivityFeedPagination
 
     def get_queryset(self):
-        qs = User.objects.filter(is_staff=False, is_principal_admin=False, deleted_at__isnull=True).only(
+        qs = User.objects.filter(is_staff=False, is_principal_admin=False, deleted_at__isnull=True).exclude(
+            email=TEAM_EMAIL
+        ).only(
             "id", "name", "email", "country", "status", "status_reason", "is_matchmaker", "date_joined", "last_seen"
         )
         params = self.request.query_params

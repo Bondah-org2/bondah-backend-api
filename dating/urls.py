@@ -8,6 +8,7 @@ from .views import withdrawals as withdrawal_views
 from .views import daily_tasks as daily_task_views
 from .views import health as health_views
 from .views import onboarding as onboarding_views
+from .views import support as support_views
 from .views import liveness as liveness_views
 from rest_framework.routers import DefaultRouter
 from rest_framework_nested.routers import NestedDefaultRouter
@@ -410,6 +411,11 @@ urlpatterns = [
     path("admin/applications/stats/", onboarding_views.AdminApplicationStatsView.as_view(), name="admin-application-stats"),
     path("admin/applications/<int:pk>/", onboarding_views.AdminApplicationDetailView.as_view(), name="admin-application-detail"),
     path("admin/applications/<int:pk>/review/", onboarding_views.AdminApplicationReviewView.as_view(), name="admin-application-review"),
+    path("admin/support/", support_views.AdminSupportListView.as_view(), name="admin-support"),
+    path("admin/support/stats/", support_views.AdminSupportStatsView.as_view(), name="admin-support-stats"),
+    path("admin/support/<int:pk>/messages/", support_views.AdminSupportMessagesView.as_view(), name="admin-support-messages"),
+    path("admin/support/<int:pk>/reply/", support_views.AdminSupportReplyView.as_view(), name="admin-support-reply"),
+    path("admin/support/<int:pk>/status/", support_views.AdminSupportStatusView.as_view(), name="admin-support-status"),
     path("admin/users/", onboarding_views.AdminUserListView.as_view(), name="admin-users"),
     path("admin/users/<int:user_id>/status/", onboarding_views.AdminUserStatusView.as_view(), name="admin-user-status"),
     path("admin/reports/", health_views.AdminReportListView.as_view(), name="admin-reports"),
@@ -1143,6 +1149,7 @@ urlpatterns = [
     ),
     # Matched Chats
     path("chats/", ChatListView.as_view(), name="chat-list"),
+    path("support/chat/", support_views.SupportChatView.as_view(), name="support-chat"),
     path("chats/create/", CreateChatView.as_view(), name="chat-create"),
     path("chats/<int:pk>/", ChatDetailView.as_view(), name="chat-detail"),
     path("chats/<int:chat_id>/send/", SendMessageView.as_view(), name="chat-send"),

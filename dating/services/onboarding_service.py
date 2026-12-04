@@ -36,6 +36,7 @@ from ..models import (
     BondmakerApplication,
     DocumentVerification,
     SelfieVerification,
+    SupportThread,
     UserRoleSelection,
     UserSecurityQuestion,
     UserSocialHandle,
@@ -76,7 +77,18 @@ RESTRICTED_ALLOWED_VIEWS = frozenset({
     "two-factor-setup",
     "two-factor-confirm",
     "two-factor-disable",
+    "support-chat",
 })
+
+
+def restricted_may_write(user, match) -> bool:
+    """Whether a restricted account may make this write (a resolved URL)."""
+    if match.url_name in RESTRICTED_ALLOWED_VIEWS:
+        return True
+    # Writing to Team Bondah stays possible; every other chat is read-only
+    if match.url_name == "chat-send":
+        return SupportThread.objects.filter(user=user, chat_id=match.kwargs.get("chat_id")).exists()
+    return False
 
 ACCOUNT_STATUSES = ("active", "restricted", "banned")
 

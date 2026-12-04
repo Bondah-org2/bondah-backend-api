@@ -29,7 +29,7 @@ from ..serializers import (
     MessageSerializer,
     TypingSerializer,
 )
-from ..services import chat_service, daily_tasks, match_service, presence
+from ..services import chat_service, daily_tasks, match_service, presence, support_service
 from ..tasks import send_chat_message_push
 
 chat_logger = logging.getLogger("dating.chat")
@@ -90,7 +90,7 @@ def _message_with_relations(message_id):
 @extend_schema(
     tags=["Chat"],
     parameters=[
-        OpenApiParameter("chat_type", str, description="direct or matchmaker_intro"),
+        OpenApiParameter("chat_type", str, description="direct, matchmaker_intro or support"),
         OpenApiParameter("status", str, description="Pass 'archived' for inactive chats"),
     ],
     description=(
@@ -108,7 +108,7 @@ class ChatListView(generics.ListAPIView):
         archived = self.request.query_params.get("status") == "archived"
 
         qs = Chat.objects.filter(participants=user, is_active=not archived)
-        if chat_type in ("direct", "matchmaker_intro"):
+        if chat_type in ("direct", "matchmaker_intro", "support"):
             qs = qs.filter(chat_type=chat_type)
 
         my_cursor = ChatParticipant.objects.filter(chat=OuterRef("pk"), user=user)
@@ -241,6 +241,8 @@ class SendMessageView(generics.CreateAPIView):
             transaction.on_commit(partial(_queue_chat_push, message.id))
             if chat.chat_type == "matchmaker_intro":
                 daily_tasks.record(request.user, daily_tasks.FOLLOW_UP)
+            elif chat.chat_type == "support":
+                support_service.user_wrote(chat, message)
         presence.touch(request.user.id, viewing_chat_id=chat.id)
 
         return Response(

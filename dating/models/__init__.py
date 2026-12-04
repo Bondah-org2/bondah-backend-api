@@ -93,6 +93,7 @@ from .users import (
 )
 from .username import UsernameValidation, validate_username_format
 from .feed import BondmakerTaskCompletion
+from .support import SupportReply, SupportThread
 
 __all__ = [
     "Activity",
@@ -137,6 +138,8 @@ __all__ = [
     "UserSecurityQuestion",
     "DocumentVerification",
     "BondmakerTaskCompletion",
+    "SupportReply",
+    "SupportThread",
     "SelfieVerification",
     # Gifts
     "GiftCategory",
