@@ -192,7 +192,7 @@ class AdminGiftTests(MediaTestMixin, APITestCase):
                 403,
             )
         self.gift.refresh_from_db()
-        self.assertEqual(self.gift.cost_bondcoins, 80)
+        self.assertEqual(self.gift.cost_bondcoins, 30)
 
     def test_list_includes_inactive_gifts_and_send_counts(self):
         VirtualGift.objects.filter(slug="pearl").update(is_active=False)
