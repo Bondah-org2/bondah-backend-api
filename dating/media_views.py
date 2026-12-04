@@ -24,7 +24,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Chat, MediaUpload
-from .services import media_rules, media_storage
+from .services import media_previews, media_rules, media_storage
 
 logger = logging.getLogger(__name__)
 
@@ -267,14 +267,26 @@ class MediaUploadCompleteView(APIView):
 
         size, duration = verified
         # Only the first concurrent completion wins; a repeat returns the result
-        MediaUpload.objects.filter(pk=upload.pk, status="pending").update(
+        won = MediaUpload.objects.filter(pk=upload.pk, status="pending").update(
             status="ready",
             size=size,
             duration_seconds=duration,
             completed_at=timezone.now(),
         )
+        if won and upload.purpose in media_previews.PREVIEW_EDGE:
+            transaction.on_commit(lambda: _preview_soon(upload.pk))
         upload.refresh_from_db()
         return Response(_result(upload))
+
+
+def _preview_soon(upload_id):
+    from .tasks import make_media_preview
+
+    try:
+        make_media_preview.delay(str(upload_id))
+    except Exception:
+        # The photo still works, it just loads at full size
+        logger.warning("Could not queue preview for %s", upload_id, exc_info=True)
 
 
 def _purge_soon():

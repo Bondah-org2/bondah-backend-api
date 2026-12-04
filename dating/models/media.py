@@ -43,6 +43,11 @@ class MediaUpload(models.Model):
     attached_at = models.DateTimeField(null=True, blank=True)
     # True once the object has been removed from the bucket
     purged = models.BooleanField(default=False)
+    # Photos only, filled in after the upload (services/media_previews.py)
+    preview_key = models.CharField(max_length=255, blank=True, default="")
+    width = models.PositiveIntegerField(null=True, blank=True)
+    height = models.PositiveIntegerField(null=True, blank=True)
+    blurhash = models.CharField(max_length=64, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(null=True, blank=True)
 

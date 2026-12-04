@@ -6,12 +6,12 @@ from django.shortcuts import get_object_or_404
 from ..pagination import ActivityFeedPagination
 from django.db.models import Exists, F, OuterRef
 from django.utils import timezone
-from ..services import daily_tasks, feed_service
+from ..services import daily_tasks, feed_service, media_previews
 from ..permissions import IsBondmakerOrReadOnly
 from ..models import Activity, Post, PostComment, PostInteraction, PostReport, BondmakerSubscription, CommentInteraction
 from rest_framework import serializers
 from ..serializers import ActivityFeedSerializer, PostSerializer, PostInteractionSerializer, PostCommentCreateSerializer
-from ..serializers.feed import _author_card
+from ..serializers.feed import _author_card, _author_picture
 from rest_framework import permissions
 from drf_spectacular.utils import extend_schema_view
 from django.db import transaction
@@ -20,6 +20,10 @@ from drf_spectacular.utils import extend_schema, OpenApiParameter
 from django.db.models import Q
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.decorators import action
+
+
+class PostViewsSerializer(serializers.Serializer):
+    post_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), min_length=1, max_length=50)
 
 
 class ReportContentSerializer(serializers.Serializer):
@@ -72,6 +76,7 @@ class PostViewSet(viewsets.ModelViewSet):
     - create: bondmakers only. update / destroy: the author only.
     - interact: like (toggle) or save.
     - report: report a post to Team Bondah.
+    - seen: count posts as seen by me, several at once.
     """
 
     permission_classes = [IsBondmakerOrReadOnly]
@@ -79,7 +84,7 @@ class PostViewSet(viewsets.ModelViewSet):
     throttle_scope = None  # reports set "report_write" per action
 
     def get_permissions(self):
-        if self.action in ("interact", "report"):
+        if self.action in ("interact", "report", "seen"):
             return [permissions.IsAuthenticated()]
         return super().get_permissions()
 
@@ -87,7 +92,7 @@ class PostViewSet(viewsets.ModelViewSet):
         user = self.request.user
         qs = (
             feed_service.visible_posts(user)
-            .select_related("author")
+            .select_related("author__verification_status")
             .annotate(
                 liked=Exists(
                     PostInteraction.objects.filter(post=OuterRef("pk"), user=user, interaction_type="like")
@@ -115,6 +120,8 @@ class PostViewSet(viewsets.ModelViewSet):
             return PostInteractionSerializer
         if self.action == "report":
             return ReportContentSerializer
+        if self.action == "seen":
+            return PostViewsSerializer
         return PostSerializer
 
     def perform_create(self, serializer):
@@ -136,6 +143,12 @@ class PostViewSet(viewsets.ModelViewSet):
         self._own(instance)
         instance.is_active = False
         instance.save(update_fields=["is_active"])
+
+    @action(detail=False, methods=["post"], throttle_scope="post_views")
+    def seen(self, request):
+        body = PostViewsSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        return Response({"counted": feed_service.record_views(request.user, body.validated_data["post_ids"])})
 
     @extend_schema(parameters=[OpenApiParameter(name="pk", location=OpenApiParameter.PATH, type=int)])
     @action(detail=True, methods=["post"])
@@ -195,7 +208,7 @@ class PostCommentViewSet(viewsets.ModelViewSet):
         user = self.request.user
         return (
             PostComment.objects.filter(post=self._post(), is_active=True)
-            .select_related("author")
+            .select_related("author__verification_status")
             .annotate(liked=Exists(CommentInteraction.objects.filter(comment=OuterRef("pk"), user=user)))
             .order_by("created_at", "id")
         )
@@ -309,13 +322,18 @@ class FollowingListView(generics.ListAPIView):
     pagination_class = ActivityFeedPagination
 
     def get_queryset(self):
-        return feed_service.following(self.request.user).select_related("bondmaker").order_by("-start_date", "-id")
+        return (
+            feed_service.following(self.request.user)
+            .select_related("bondmaker__verification_status")
+            .order_by("-start_date", "-id")
+        )
 
     def list(self, request, *args, **kwargs):
         page = self.paginate_queryset(self.get_queryset())
+        previews = media_previews.previews_for(_author_picture(f.bondmaker) for f in page)
         return self.get_paginated_response(
             [
-                {**_author_card(f.bondmaker), "following": True, "followed_at": f.start_date}
+                {**_author_card(f.bondmaker, previews), "following": True, "followed_at": f.start_date}
                 for f in page
             ]
         )

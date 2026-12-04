@@ -47,6 +47,8 @@ class Post(models.Model):
     # Engagement metrics
     likes_count = models.PositiveIntegerField(default=0)
     comments_count = models.PositiveIntegerField(default=0)
+    # People who have seen it, not counting the author (see PostView)
+    views_count = models.PositiveIntegerField(default=0)
     # shares_count = models.PositiveIntegerField(default=0)
     # bonds_count = models.PositiveIntegerField(
     #     default=0, help_text="Handshake/bond reactions"
@@ -81,6 +83,17 @@ class Post(models.Model):
             models.Index(fields=["is_active", "visibility", "-created_at"]),
             models.Index(fields=["is_featured", "created_at"]),
         ]
+
+
+class PostView(models.Model):
+    """One person saw one post. Seeing it again doesn't count again."""
+
+    post = models.ForeignKey(Post, on_delete=models.CASCADE, related_name="views")
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="post_views")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["post", "user"], name="one_view_per_person_per_post")]
 
 
 class PostComment(models.Model):

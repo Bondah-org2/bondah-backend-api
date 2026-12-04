@@ -11,6 +11,7 @@
   comment on their post.
 - Reports go to Team Bondah. Upholding one hides the post or comment, and
   a post report upheld against a bondmaker is a strike (account health).
+- A post's views are the different people it was shown to, without its author.
 - Likes and comments land in the recipient's Updates and are pushed to their
   devices; tapping the push (or the in-app banner) opens Updates.
 """
@@ -18,10 +19,10 @@
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
-from dating.models import Activity, BondmakerSubscription, Post, PostComment, PostReport
+from dating.models import Activity, BondmakerSubscription, Post, PostComment, PostReport, PostView, User
 from dating.services import updates_service
 
 # Unliking and liking again within this window doesn't make a second update.
@@ -41,6 +42,30 @@ def visible_posts(user):
     if not user.is_matchmaker:
         audience |= Q(visibility="seekers")
     return Post.objects.filter(is_active=True).filter(audience)
+
+
+def record_views(user, post_ids) -> int:
+    """Count these posts as seen by this person. Returns how many were new."""
+    with transaction.atomic():
+        # One request per person at a time, so the same view can't be counted twice
+        User.objects.select_for_update(no_key=True).only("pk").get(pk=user.pk)
+        new = (
+            visible_posts(user)
+            .filter(pk__in=post_ids)
+            .exclude(author=user)
+            .exclude(Exists(PostView.objects.filter(post=OuterRef("pk"), user=user)))
+            .values_list("pk", flat=True)
+        )
+        # Always locked in the same order, so two viewers can't block each other
+        ids = list(
+            Post.objects.select_for_update(no_key=True)
+            .filter(pk__in=list(new))
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        PostView.objects.bulk_create([PostView(post_id=pk, user=user) for pk in ids])
+        Post.objects.filter(pk__in=ids).update(views_count=F("views_count") + 1)
+    return len(ids)
 
 
 def record_activity(*, actor, recipient_id, action: str, metadata: dict):

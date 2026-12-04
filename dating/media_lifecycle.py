@@ -134,14 +134,14 @@ def purge_object_of_deleted_upload(sender, instance, **kwargs):
     # removing that admin must not break the gift.
     if instance.purpose == "gift_icon":
         return
-    key = instance.object_key
+    keys = [key for key in (instance.object_key, instance.preview_key) if key]
 
     def _delete():
         from .tasks import delete_media_objects
 
         try:
-            delete_media_objects.delay([key])
+            delete_media_objects.delay(keys)
         except Exception:
-            logger.warning("Could not queue deletion of %s", key, exc_info=True)
+            logger.warning("Could not queue deletion of %s", keys, exc_info=True)
 
     transaction.on_commit(_delete)

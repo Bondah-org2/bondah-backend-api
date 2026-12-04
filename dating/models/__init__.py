@@ -33,6 +33,7 @@ from .feed import (
     Post,
     PostComment,
     PostInteraction,
+    PostView,
     CommentInteraction,
     PostReport,
     Story,

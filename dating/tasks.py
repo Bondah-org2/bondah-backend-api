@@ -430,6 +430,16 @@ def delete_media_objects(keys):
     return deleted
 
 
+@shared_task(autoretry_for=(Exception,), retry_backoff=10, max_retries=5)
+def make_media_preview(upload_id):
+    """Small copy and blur of an uploaded photo. Storage trouble is retried."""
+    from .models import MediaUpload
+    from .services import media_previews
+
+    upload = MediaUpload.objects.filter(pk=upload_id).first()
+    return bool(upload and media_previews.make_preview(upload))
+
+
 @shared_task
 def purge_deleted_media(limit=500):
     """Delete bucket objects for uploads marked deleted or rejected."""
@@ -439,12 +449,14 @@ def purge_deleted_media(limit=500):
     pending = list(
         MediaUpload.objects.filter(status__in=("deleted", "rejected"), purged=False)
         .order_by("created_at")
-        .values_list("pk", "object_key")[:limit]
+        .values_list("pk", "object_key", "preview_key")[:limit]
     )
     purged_ids = []
-    for pk, key in pending:
+    for pk, key, preview_key in pending:
         try:
             media_storage.delete(key)
+            if preview_key:
+                media_storage.delete(preview_key)
             purged_ids.append(pk)
         except Exception:
             logger.warning("Could not purge media object %s", key, exc_info=True)

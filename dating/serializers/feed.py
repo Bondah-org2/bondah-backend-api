@@ -5,7 +5,7 @@ from ..models import Activity, Post, PostComment, PostInteraction, Story, StoryV
 from django.db.models import F
 
 from ..media_refs import MediaRefsMixin
-from ..services import feed_service
+from ..services import feed_service, media_previews
 
 
 class PostCommentSerializer(serializers.ModelSerializer):
@@ -50,18 +50,47 @@ class PostCommentNestedSerializer(serializers.ModelSerializer):
         ]
 
 
-def _author_card(user):
+def _author_picture(user):
+    return getattr(user, "bondmaker_profile_picture", None) or user.profile_picture or None
+
+
+class PreviewsMixin:
+    """Looks up every photo preview on the page in one query.
+
+    Add to a model serializer and say which refs an object shows in
+    `preview_refs`; `self.previews(obj)` is then {ref: preview}.
+    """
+
+    def preview_refs(self, obj):
+        return [_author_picture(obj.author)]
+
+    def previews(self, obj) -> dict:
+        root = self if self.parent is None else self.parent
+        if not hasattr(root, "_previews"):
+            page = root.instance if self.parent is not None else [obj]
+            root._previews = media_previews.previews_for(
+                ref for item in page for ref in self.preview_refs(item)
+            )
+        return root._previews
+
+
+def _author_card(user, previews=None):
+    """`previews` adds the small avatar; without it the app uses the original."""
+    picture = _author_picture(user)
+    verification = getattr(user, "verification_status", None)
     return {
         "id": user.id,
         "name": user.name,
         "username": user.username,
         "country": user.country or "",
-        "profile_picture": getattr(user, "bondmaker_profile_picture", None) or user.profile_picture or None,
+        "profile_picture": picture,
+        "profile_picture_preview": (previews or {}).get(picture),
         "is_bondmaker": bool(user.is_matchmaker),
+        "verified": bool(verification and verification.verified_badge),
     }
 
 
-class PostCommentCreateSerializer(serializers.ModelSerializer):
+class PostCommentCreateSerializer(PreviewsMixin, serializers.ModelSerializer):
     """A comment; is_liked comes from an annotation on the list query."""
 
     author_name = serializers.CharField(source="author.name", read_only=True)
@@ -88,7 +117,7 @@ class PostCommentCreateSerializer(serializers.ModelSerializer):
         read_only_fields = ["author", "likes_count", "is_edited", "created_at"]
 
     def get_author_card(self, obj):
-        return _author_card(obj.author)
+        return _author_card(obj.author, self.previews(obj))
 
     def get_is_liked(self, obj) -> bool:
         return bool(getattr(obj, "liked", False))
@@ -98,7 +127,7 @@ class PostCommentCreateSerializer(serializers.ModelSerializer):
         return bool(request and obj.author_id == request.user.id)
 
 
-class PostSerializer(MediaRefsMixin, serializers.ModelSerializer):
+class PostSerializer(PreviewsMixin, MediaRefsMixin, serializers.ModelSerializer):
     MAX_IMAGES = 5
     MAX_VIDEOS = 2
 
@@ -127,6 +156,9 @@ class PostSerializer(MediaRefsMixin, serializers.ModelSerializer):
     has_liked = serializers.SerializerMethodField()
     is_mine = serializers.SerializerMethodField()
     following_author = serializers.SerializerMethodField()
+    # One per photo / video poster, in the same order; null where there is none
+    image_previews = serializers.SerializerMethodField()
+    video_previews = serializers.SerializerMethodField()
     video_thumbnail = serializers.ListField(
         child=serializers.CharField(max_length=500),
         required=False,
@@ -151,12 +183,15 @@ class PostSerializer(MediaRefsMixin, serializers.ModelSerializer):
             "image_urls",
             "video_url",
             "video_thumbnail",
+            "image_previews",
+            "video_previews",
             "visibility",
             "location",
             "hashtags",
             "mentions",
             "likes_count",
             "comments_count",
+            "views_count",
             # "shares_count",
             # "bonds_count",
             "has_liked",
@@ -173,6 +208,7 @@ class PostSerializer(MediaRefsMixin, serializers.ModelSerializer):
             "id",
             "likes_count",
             "comments_count",
+            "views_count",
             "author",
             "edited_at",
             "is_reported",
@@ -190,7 +226,18 @@ class PostSerializer(MediaRefsMixin, serializers.ModelSerializer):
         return super().validate(attrs)
 
     def get_author_card(self, obj):
-        return _author_card(obj.author)
+        return _author_card(obj.author, self.previews(obj))
+
+    def preview_refs(self, obj):
+        return [_author_picture(obj.author), *(obj.image_urls or []), *(obj.video_thumbnail or [])]
+
+    def get_image_previews(self, obj) -> list:
+        found = self.previews(obj)
+        return [found.get(ref) for ref in obj.image_urls or []]
+
+    def get_video_previews(self, obj) -> list:
+        found = self.previews(obj)
+        return [found.get(ref) for ref in obj.video_thumbnail or []]
 
     def get_has_liked(self, obj) -> bool:
         # Annotated on list/detail queries; one query per post otherwise.

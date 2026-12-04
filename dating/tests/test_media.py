@@ -86,6 +86,8 @@ class FakeR2:
         with patch.object(media_storage, "head", self.head), patch.object(
             media_storage, "read_range", self.read_range
         ), patch.object(media_storage, "delete", self.delete), patch.object(
+            media_storage, "put", self.put
+        ), patch.object(
             media_storage, "presign_upload", lambda key, ct: f"https://r2.test/put/{key}"
         ), patch.object(
             media_storage, "presign_download", lambda key: f"https://r2.test/get/{key}?sig=1"

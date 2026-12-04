@@ -206,6 +206,7 @@ REST_FRAMEWORK = {
         "wallet_write": "30/min",
         "suggest_write": "60/min",
         "report_write": "20/hour",
+        "post_views": "60/min",
     },
 }
 

@@ -186,5 +186,12 @@ def _read_range(key, start, end):
     return response["Body"].read()
 
 
+def put(key, data, content_type):
+    """Store a file the server made itself (the app uploads with presigned links)."""
+    _breaker().call(
+        _client().put_object, Bucket=settings.R2_BUCKET, Key=key, Body=data, ContentType=content_type
+    )
+
+
 def delete(key):
     _breaker().call(_client().delete_object, Bucket=settings.R2_BUCKET, Key=key)
