@@ -343,6 +343,72 @@ class GiftTests(APITestCase):
         response = self.client.post(reverse("convert-gift"), {"gift_transaction_id": gift_tx_id}, format="json")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_redeemable_gifts_counts_and_coins(self):
+        settings_row = PlatformSettings.current()
+        settings_row.gift_conversion_percent = 70
+        settings_row.save()
+        self.send(quantity=2)
+        self.send()
+        # Out of the catalog, still redeemable by whoever owns one
+        self.gift.is_active = False
+        self.gift.save()
+
+        self.client.force_authenticate(user=self.recipient)
+        data = self.client.get(reverse("redeemable-gifts")).data
+        row = next(g for g in data["gifts"] if g["id"] == self.gift.id)
+        self.assertEqual((row["owned"], row["coins"], data["total_coins"]), (3, 21, 21))
+
+        self.client.force_authenticate(user=self.sender)
+        data = self.client.get(reverse("redeemable-gifts")).data
+        self.assertEqual(data["total_coins"], 0)
+        self.assertNotIn(self.gift.id, [g["id"] for g in data["gifts"]])
+
+    def test_redeem_rounds_each_gift_down_and_pays_once(self):
+        settings_row = PlatformSettings.current()
+        settings_row.gift_conversion_percent = 75
+        settings_row.save()
+        self.send()
+        self.send()
+        self.client.force_authenticate(user=self.recipient)
+        preview = self.client.get(reverse("redeemable-gifts")).data["total_coins"]
+
+        first = self.client.post(reverse("redeem-gifts"), {}, format="json")
+        second = self.client.post(reverse("redeem-gifts"), {}, format="json")
+
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual((preview, first.data["coins_received"], first.data["gifts_redeemed"]), (14, 14, 2))
+        self.assertEqual(second.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(balance(self.recipient), 14)
+        self.assertEqual(
+            list(GiftTransaction.objects.values_list("converted_coins", "status")),
+            [(7, "received"), (7, "received")],
+        )
+
+    def test_redeem_one_kind_leaves_other_gifts_and_other_people(self):
+        other = VirtualGift.objects.create(name="Pearl", category=self.gift.category, cost_bondcoins=20)
+        self.send()
+        self.send(gift_id=other.id)
+
+        self.client.force_authenticate(user=self.sender)
+        refused = self.client.post(reverse("redeem-gifts"), {"gift_id": other.id}, format="json")
+        self.assertEqual(refused.status_code, status.HTTP_400_BAD_REQUEST)
+
+        self.client.force_authenticate(user=self.recipient)
+        response = self.client.post(reverse("redeem-gifts"), {"gift_id": other.id}, format="json")
+        self.assertEqual(response.data["gifts_redeemed"], 1)
+        self.assertEqual(GiftTransaction.objects.get(converted_at__isnull=True).gift, self.gift)
+
+    def test_redeem_after_converting_one_gift_singly(self):
+        first_id = self.send().data["gift_transaction_id"]
+        self.send()
+        self.client.force_authenticate(user=self.recipient)
+        single = self.client.post(reverse("convert-gift"), {"gift_transaction_id": first_id}, format="json")
+        rest = self.client.post(reverse("redeem-gifts"), {}, format="json")
+        self.assertEqual(
+            balance(self.recipient), single.data["coins_received"] + rest.data["coins_received"]
+        )
+        self.assertEqual(rest.data["gifts_redeemed"], 1)
+
     def test_received_gifts_list(self):
         self.send()
         self.client.force_authenticate(user=self.recipient)

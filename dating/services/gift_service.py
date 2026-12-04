@@ -7,7 +7,7 @@ GiftTransaction, paid for through the coin ledger in the same transaction.
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, IntegerField, Q, Sum
 from django.utils import timezone
 
 from ..models import Activity, GiftTransaction, PlatformSettings, User, UserMatch, VirtualGift
@@ -132,3 +132,76 @@ def convert_gift_to_coins(user, *, gift_transaction_id: int) -> GiftTransaction:
         gift_tx.status = "received"
         gift_tx.save(update_fields=["converted_at", "converted_coins", "status", "updated_at"])
     return gift_tx
+
+
+def _coins_expression(percent: int):
+    """coins_if_converted in SQL: integer division, so each gift rounds down."""
+    return F("total_cost") * percent / 100
+
+
+def redeemable_gifts(user) -> dict:
+    """Every gift in the catalog with how many the user can redeem, and for how much.
+
+    Gifts taken out of the catalog stay listed while the user still owns one.
+    Two queries, whatever the number of gifts received.
+    """
+    percent = PlatformSettings.current().gift_conversion_percent
+    owned = {
+        row["gift_id"]: row
+        for row in GiftTransaction.objects.filter(recipient=user, converted_at__isnull=True)
+        .order_by()
+        .values("gift_id")
+        .annotate(
+            owned=Sum("quantity"),
+            coins=Sum(_coins_expression(percent), output_field=IntegerField()),
+        )
+    }
+    gifts = list(
+        VirtualGift.objects.filter(
+            Q(is_active=True, category__is_active=True) | Q(id__in=list(owned))
+        ).order_by("category__sort_order", "category_id", "sort_order", "cost_bondcoins", "id")
+    )
+    for gift in gifts:
+        row = owned.get(gift.id)
+        gift.owned = row["owned"] if row else 0
+        gift.coins = row["coins"] if row else 0
+    return {"total_coins": sum(row["coins"] for row in owned.values()), "gifts": gifts}
+
+
+def redeem_gifts(user, *, gift_id: int | None = None) -> tuple[int, int]:
+    """Convert every unconverted gift (or every one of one kind) into coins.
+
+    Returns (gifts converted, coins credited). The rows are locked first, so
+    two requests at once can't pay for the same gift twice.
+    """
+    percent = PlatformSettings.current().gift_conversion_percent
+
+    with transaction.atomic():
+        pending = GiftTransaction.objects.filter(recipient=user, converted_at__isnull=True)
+        if gift_id is not None:
+            pending = pending.filter(gift_id=gift_id)
+        rows = list(
+            pending.select_for_update().order_by("id").values_list("id", "total_cost", "quantity")
+        )
+        if not rows:
+            raise ValidationError("You have no gifts to redeem.")
+
+        coins = sum(total_cost * percent // 100 for _, total_cost, _ in rows)
+        if coins > 0:
+            # A gift converts once, so the first one's key is free and unique.
+            wallet_service.credit(
+                user,
+                coins,
+                kind="gift_converted",
+                idempotency_key=f"gift_convert:{rows[0][0]}",
+                reference_id=f"gift_tx:{rows[0][0]}",
+            )
+
+        now = timezone.now()
+        GiftTransaction.objects.filter(id__in=[row[0] for row in rows]).update(
+            converted_at=now,
+            converted_coins=_coins_expression(percent),
+            status="received",
+            updated_at=now,
+        )
+    return sum(quantity for _, _, quantity in rows), coins

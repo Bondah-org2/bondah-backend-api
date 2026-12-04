@@ -118,6 +118,32 @@ class ConvertGiftSerializer(serializers.Serializer):
     gift_transaction_id = serializers.IntegerField(min_value=1)
 
 
+class RedeemGiftsSerializer(serializers.Serializer):
+    # One kind of gift; left out, every gift is redeemed.
+    gift_id = serializers.IntegerField(min_value=1, required=False)
+
+
+class RedeemableGiftSerializer(serializers.ModelSerializer):
+    """A catalog gift with `owned` and `coins` set by gift_service.redeemable_gifts."""
+
+    icon_url = serializers.SerializerMethodField()
+    owned = serializers.IntegerField(read_only=True)
+    coins = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = VirtualGift
+        fields = ["id", "name", "icon_url", "cost_bondcoins", "owned", "coins"]
+        read_only_fields = fields
+
+    def get_icon_url(self, obj) -> str | None:
+        return gift_icon_url(obj, self.context.get("request"))
+
+
+class RedeemableGiftsSerializer(serializers.Serializer):
+    total_coins = serializers.IntegerField(read_only=True)
+    gifts = RedeemableGiftSerializer(many=True, read_only=True)
+
+
 class ReceivedGiftSerializer(serializers.ModelSerializer):
     sender_id = serializers.IntegerField(source="sender.id", read_only=True)
     sender_name = serializers.CharField(source="sender.name", read_only=True)

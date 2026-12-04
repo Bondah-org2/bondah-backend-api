@@ -7,8 +7,8 @@ from django.core.exceptions import ValidationError
 from django.db.models import Prefetch
 from ..models import BondcoinPackage, GiftCategory, GiftTransaction, Wallet, WalletTransaction, VirtualGift
 from django.contrib.auth import get_user_model
-from ..serializers import WalletTransactionSerializer, WalletSerializer, SendGiftSerializer, ConvertGiftSerializer, BondcoinPackageSerializer, ReceivedGiftSerializer, VirtualGiftSerializer, GiftCatalogCategorySerializer
-from ..services.gift_service import catalog_cache_key, send_gift, convert_gift_to_coins
+from ..serializers import WalletTransactionSerializer, WalletSerializer, SendGiftSerializer, ConvertGiftSerializer, BondcoinPackageSerializer, ReceivedGiftSerializer, RedeemableGiftsSerializer, RedeemGiftsSerializer, VirtualGiftSerializer, GiftCatalogCategorySerializer
+from ..services.gift_service import catalog_cache_key, send_gift, convert_gift_to_coins, redeem_gifts, redeemable_gifts
 from ..services.wallet_service import InsufficientFunds
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from drf_spectacular.utils import extend_schema
@@ -215,6 +215,49 @@ class ConvertGiftView(generics.GenericAPIView):
                 "available_balance": wallet.available_balance,
             },
             status=status.HTTP_200_OK,
+        )
+
+
+@extend_schema(
+    tags=["Gifts"],
+    description="The gift catalog with how many of each the user can redeem and the coins they give.",
+    )
+class RedeemableGiftsView(generics.GenericAPIView):
+    serializer_class = RedeemableGiftsSerializer
+    permission_classes = [IsAuthenticated]
+    pagination_class = None
+
+    def get(self, request, *args, **kwargs):
+        return Response(self.get_serializer(redeemable_gifts(request.user)).data)
+
+
+@extend_schema(
+    tags=["Gifts"],
+    description="Redeem every received gift for coins, or every one of `gift_id`.",
+    )
+class RedeemGiftsView(generics.GenericAPIView):
+    serializer_class = RedeemGiftsSerializer
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "wallet_write"
+
+    def post(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        try:
+            count, coins = redeem_gifts(
+                request.user, gift_id=serializer.validated_data.get("gift_id")
+            )
+        except ValidationError as exc:
+            return Response({"detail": _error_message(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        wallet, _ = Wallet.objects.get_or_create(user=request.user)
+        return Response(
+            {
+                "gifts_redeemed": count,
+                "coins_received": coins,
+                "available_balance": wallet.available_balance,
+            }
         )
 
 

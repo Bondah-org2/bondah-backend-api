@@ -135,6 +135,8 @@ from .wallet import (  # noqa: F401
     BondcoinPackageListView,
     ConvertGiftView,
     ReceivedGiftListView,
+    RedeemableGiftsView,
+    RedeemGiftsView,
     GiftCatalogView,
     GiftCategoryListView,
     MyLedgerView,

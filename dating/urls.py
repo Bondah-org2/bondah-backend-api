@@ -157,6 +157,8 @@ from .views import (
     VirtualGiftDetailView,
     ConvertGiftView,
     ReceivedGiftListView,
+    RedeemableGiftsView,
+    RedeemGiftsView,
     SendGiftView,
     # Live Streaming Enhancement Views (NEW FROM FIGMA)
     LiveGiftListView,
@@ -1025,6 +1027,8 @@ urlpatterns = [
     path("webhooks/revenuecat/", RevenueCatWebhookView.as_view(), name="revenuecat-webhook"),
     path("wallet/send-gift/", SendGiftView.as_view(), name="send-gift"),
     path("wallet/convert-gift/", ConvertGiftView.as_view(), name="convert-gift"),
+    path("wallet/gifts/redeemable/", RedeemableGiftsView.as_view(), name="redeemable-gifts"),
+    path("wallet/gifts/redeem/", RedeemGiftsView.as_view(), name="redeem-gifts"),
     path("wallet/gifts/received/", ReceivedGiftListView.as_view(), name="received-gifts"),
 
 

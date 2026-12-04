@@ -172,6 +172,8 @@ from .wallet import (  # noqa: F401
     GiftCategorySerializer,
     GiftTransactionSerializer,
     ReceivedGiftSerializer,
+    RedeemableGiftsSerializer,
+    RedeemGiftsSerializer,
     SendGiftSerializer,
     VirtualGiftSerializer,
     WalletSerializer,
