@@ -1,3 +1,4 @@
+import json
 from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.urls import reverse
@@ -6,6 +7,7 @@ from rest_framework.test import APITestCase
 from django.test import TestCase
 from django.test.utils import override_settings
 from dating.models import DeviceRegistration, Notification
+from dating.integrations.expo import send_push_notification
 from dating.tasks import notify_user
 from .base import TEST_OVERRIDES
 
@@ -146,3 +148,60 @@ class NotifyUserTaskTests(TestCase):
         notify_user(self.user.id, "Hello", "Should not send")
 
         mock_expo.assert_not_called()
+
+    @patch("dating.integrations.expo.send_push_notification")
+    def test_push_off_keeps_the_entry_but_sends_nothing(self, mock_expo):
+        DeviceRegistration.objects.create(
+            user=self.user, device_id="quiet", device_type="android",
+            push_token="ExponentPushToken[quiet]", token_type="expo",
+        )
+        User.objects.filter(pk=self.user.pk).update(push_notifications_enabled=False)
+
+        notify_user(self.user.id, "Hello", "Quiet")
+
+        mock_expo.assert_not_called()
+        self.assertTrue(Notification.objects.filter(user=self.user, message="Quiet").exists())
+
+
+@override_settings(**TEST_OVERRIDES)
+class ExpoSenderTests(TestCase):
+    """Expo answers 200 with an error ticket when it can't deliver."""
+
+    TOKEN = "ExponentPushToken[abc]"
+
+    def setUp(self):
+        self.user = User.objects.create_user(email="expo@example.com", password="SecurePassword123!", name="Expo")
+        self.device = DeviceRegistration.objects.create(
+            user=self.user, device_id="expo-1", device_type="android", push_token=self.TOKEN, token_type="expo",
+        )
+
+    def _send(self, ticket):
+        with patch("requests.Session.post") as post:
+            post.return_value.json.return_value = {"data": [ticket]}
+            result = send_push_notification(self.TOKEN, "Hi", "There", {"type": "x"})
+        self.device.refresh_from_db()
+        return result, post
+
+    def test_accepted_push_is_urgent_and_uses_the_app_channel(self):
+        result, post = self._send({"status": "ok", "id": "1"})
+        self.assertIsNotNone(result)
+        sent = json.loads(post.call_args.kwargs["data"])[0]
+        self.assertEqual((sent["priority"], sent["channelId"], sent["sound"]), ("high", "default", "default"))
+        self.assertIsNotNone(post.call_args.kwargs["timeout"])
+
+    def test_missing_credentials_are_logged_as_an_error(self):
+        with self.assertLogs("dating.integrations.expo", "ERROR") as logs:
+            result, _ = self._send({
+                "status": "error", "message": "Unable to retrieve the FCM server key",
+                "details": {"error": "InvalidCredentials"},
+            })
+        self.assertIsNone(result)
+        self.assertIn("InvalidCredentials", logs.output[0])
+        self.assertTrue(self.device.is_active)
+
+    def test_uninstalled_app_is_switched_off(self):
+        result, _ = self._send({
+            "status": "error", "message": "gone", "details": {"error": "DeviceNotRegistered"},
+        })
+        self.assertIsNone(result)
+        self.assertFalse(self.device.is_active)

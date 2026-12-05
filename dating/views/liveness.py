@@ -359,7 +359,7 @@ class UserVerificationStatusView(GenericAPIView):
 
         data = UserVerificationStatusSerializer(verification_status).data
 
-        recent_checks = LivenessVerification.objects.filter(user=request.user)[:5]
+        recent_checks = LivenessVerification.objects.filter(user=request.user).select_related("user")[:5]
         data["recent_liveness_checks"] = LivenessVerificationSerializer(
             recent_checks, many=True
         ).data

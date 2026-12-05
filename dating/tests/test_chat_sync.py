@@ -529,6 +529,12 @@ class ChatPushTaskTests(ChatFixtureMixin, TestCase):
         self.assertEqual(self._published_tokens(client_cls), [])
 
     @patch("exponent_server_sdk.PushClient")
+    def test_skips_members_who_turned_message_alerts_off(self, client_cls):
+        User.objects.filter(pk=self.bob.pk).update(notify_on_message=False)
+        send_chat_message_push(self.message.id)
+        self.assertEqual(self._published_tokens(client_cls), [f"ExponentPushToken[{self.carol.id}]"])
+
+    @patch("exponent_server_sdk.PushClient")
     def test_unregistered_device_is_deactivated(self, client_cls):
         from exponent_server_sdk import DeviceNotRegisteredError
 

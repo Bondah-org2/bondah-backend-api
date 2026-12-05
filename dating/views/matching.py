@@ -73,7 +73,7 @@ class MatchRequestCreateView(generics.GenericAPIView):
             user_id=match_request.bondmaker.id,
             title="New Match Request",
             message=f"{request.user.name} liked {user_match.user2.name}.",
-            data={"match_request_id": match_request.id},
+            data={"type": "match_request", "match_request_id": str(match_request.id)},
         )
 
         return Response(
@@ -447,6 +447,9 @@ class ExploreUsersView(generics.ListAPIView):
             User.objects.filter(is_active=True)
             .exclude(id=user.id)
             .exclude(is_matchmaker=True)
+            # Both are shown on every row
+            .select_related("role_selection")
+            .prefetch_related("specialisations")
         )
 
         # Age filters using date_of_birth

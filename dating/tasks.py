@@ -46,6 +46,10 @@ def notify_user(user_id, title, message, data=None):
         message=message,
     )
 
+    # The entry above is always kept; "push off" only silences the phone
+    if not user.push_notifications_enabled:
+        return notification.id
+
     # 2. Fetch active tokens for the user
     tokens = DeviceRegistration.objects.filter(
         user=user,
@@ -124,8 +128,8 @@ def push_update(activity_id):
     for device in DeviceRegistration.objects.filter(user=recipient, is_active=True).only("push_token", "token_type"):
         try:
             send = expo_send_push_notif if device.token_type == "expo" else send_push_notification
-            send(token=device.push_token, title=title, body=body, data=data)
-            sent += 1
+            if send(token=device.push_token, title=title, body=body, data=data):
+                sent += 1
         except CircuitBreakerError:
             logger.error("Push circuit breaker is open, update not sent to user %s", recipient.id)
             break
@@ -313,18 +317,14 @@ def send_chat_message_push(message_id):
 
     Delivery itself never depends on this task: the message is already stored
     and every device catches up through sync. Skips members who muted the chat,
-    turned push off, or have this chat open right now. Unlike notify_user, no
+    turned push or message alerts off, or have this chat open right now. Unlike notify_user, no
     Notification rows are written, so chats don't flood the notification inbox.
     """
-    from exponent_server_sdk import (
-        DeviceNotRegisteredError,
-        PushClient,
-        PushMessage,
-        PushServerError,
-    )
+    from exponent_server_sdk import DeviceNotRegisteredError, PushServerError, PushTicketError
     from django.db.models import Q
     from requests.exceptions import ConnectionError as RequestsConnectionError, HTTPError
 
+    from .integrations.expo import publish as publish_expo_push
     from .integrations.firebase import send_push_notification as send_fcm_push
     from .models import ChatParticipant, Message
     from .services import presence
@@ -352,7 +352,8 @@ def send_chat_message_push(message_id):
     )
     push_off_ids = set(
         get_user_model()
-        .objects.filter(id__in=recipient_ids, push_notifications_enabled=False)
+        .objects.filter(id__in=recipient_ids)
+        .filter(Q(push_notifications_enabled=False) | Q(notify_on_message=False))
         .values_list("id", flat=True)
     )
     targets = [
@@ -379,17 +380,7 @@ def send_chat_message_push(message_id):
     for device in devices:
         try:
             if device.token_type == "expo":
-                response = PushClient().publish(
-                    PushMessage(
-                        to=device.push_token,
-                        title=title,
-                        body=body,
-                        data=data,
-                        sound="default",
-                    )
-                )
-                # Raises DeviceNotRegisteredError for uninstalled apps
-                response.validate_response()
+                publish_expo_push(device.push_token, title, body, data)
             else:
                 send_fcm_push(
                     token=device.push_token, title=title, body=body, data=data
@@ -400,6 +391,10 @@ def send_chat_message_push(message_id):
         except CircuitBreakerError:
             logger.error("Push circuit breaker open; chat push for message %s stopped", message_id)
             break
+        except PushTicketError as exc:
+            # e.g. InvalidCredentials: the FCM or APNs key is missing on expo.dev
+            ticket = exc.push_response
+            logger.error("Expo refused the chat push for device %s: %s %s", device.pk, ticket.message, ticket.details)
         except (PushServerError, RequestsConnectionError, HTTPError):
             logger.warning("Chat push failed for device %s", device.pk, exc_info=True)
         except Exception:

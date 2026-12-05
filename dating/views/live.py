@@ -63,10 +63,11 @@ class LiveJoinRequestListView(generics.ListCreateAPIView):
     def get_queryset(self):
         from ..models import LiveJoinRequest
 
+        qs = LiveJoinRequest.objects.select_related("requester", "session__user")
         session_id = self.request.query_params.get("session_id")
         if session_id:
-            return LiveJoinRequest.objects.filter(session_id=session_id)
-        return LiveJoinRequest.objects.filter(requester=self.request.user)
+            return qs.filter(session_id=session_id)
+        return qs.filter(requester=self.request.user)
 
 
 @extend_schema(

@@ -30,7 +30,7 @@ class DocumentVerificationListView(generics.ListCreateAPIView):
 
     def get_queryset(self):
 
-        return DocumentVerification.objects.filter(user=self.request.user)
+        return DocumentVerification.objects.filter(user=self.request.user).select_related("user")
 
 
 @extend_schema(
