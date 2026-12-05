@@ -26,6 +26,8 @@ class RecommendedProfileSerializer(serializers.Serializer):
     shared_qualities = serializers.ListField(child=serializers.CharField())
     same_goal = serializers.BooleanField()
     shared_hobbies = serializers.IntegerField()
+    # Learned from swipes: your_type, loved_by_similar, likes_your_type.
+    reasons = serializers.ListField(child=serializers.CharField())
 
     def get_verified(self, obj) -> bool:
         return has_verified_badge(obj.user)

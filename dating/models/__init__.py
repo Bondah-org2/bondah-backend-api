@@ -95,9 +95,12 @@ from .users import (
 from .username import UsernameValidation, validate_username_format
 from .feed import BondmakerTaskCompletion
 from .support import SupportReply, SupportThread
+from .taste import LoveSignal, TasteProfile
 
 __all__ = [
     "Activity",
+    "LoveSignal",
+    "TasteProfile",
     # Bondcoin
     "BondcoinPackage",
     "WalletTransaction",

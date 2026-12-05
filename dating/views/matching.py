@@ -16,6 +16,7 @@ from ..serializers import SentLikeSerializer, MatchQueueSerializer, UserInteract
 from ..services.match_service import reject_match_request
 from ..services import health_service
 from ..services import subscription_service
+from ..services import taste_engine
 from ..services.wallet_service import InsufficientFunds
 from ..services.match_service import (
     LIKE_COST,
@@ -233,12 +234,15 @@ class BondmakerMatchActionView(generics.GenericAPIView):
 class _SwipeRejected(Exception):
     """Abort the swipe transaction (so it doesn't count) and answer with `response`."""
 
-    def __init__(self, response):
+    def __init__(self, response, outcome="failed"):
         super().__init__()
         self.response = response
+        self.outcome = outcome  # why a love tap didn't go out (it still counts as love)
 
 
 SWIPE_TYPES = {"like", "pass", "dislike", "super_like"}
+# Swipe -> what the taste engine learns from it.
+LOVE_SIGNAL_KIND = {"like": "love", "super_like": "love", "pass": "pass", "dislike": "pass"}
 
 
 @extend_schema(
@@ -256,6 +260,9 @@ class UserInteractionView(generics.CreateAPIView):
     Likes and passes count toward the daily swipe limit (free plan); send the
     device timezone in X-Timezone so the limit resets at local midnight. Over
     the limit the answer is 429 with code "swipe_limit".
+
+    Every love tap teaches the suggestion engine, even when the request
+    can't go out (no coins, limit reached, person no longer visible).
     """
 
     serializer_class = UserInteractionSerializer
@@ -287,7 +294,7 @@ class UserInteractionView(generics.CreateAPIView):
                                 "resets_at": exc.resets_at.isoformat(),
                             },
                             status=status.HTTP_429_TOO_MANY_REQUESTS,
-                        ))
+                        ), outcome="swipe_limit")
 
                 if interaction_type == "like":
                     notify = self._like(user, target_user)
@@ -313,8 +320,11 @@ class UserInteractionView(generics.CreateAPIView):
                     defaults={"metadata": metadata},
                 )
         except _SwipeRejected as rejected:
+            self._learn(user, target_user, interaction_type, rejected.outcome)
             return rejected.response
 
+        outcome = "sent" if interaction_type in ("like", "super_like") else "passed"
+        self._learn(user, target_user, interaction_type, outcome)
         if notify:
             notify_user.delay(**notify)
 
@@ -326,13 +336,19 @@ class UserInteractionView(generics.CreateAPIView):
             status=status.HTTP_201_CREATED,
         )
 
+    @staticmethod
+    def _learn(user, target_user, interaction_type, outcome):
+        kind = LOVE_SIGNAL_KIND.get(interaction_type)
+        if kind:
+            taste_engine.record(user, target_user, kind, outcome)
+
     def _like(self, user, target_user) -> dict:
         bondmaker = bondmaker_for(target_user)
         if bondmaker is None:
             raise _SwipeRejected(Response(
                 {"detail": "This person is not currently visible under a bondmaker.", "code": "not_visible"},
                 status=status.HTTP_400_BAD_REQUEST,
-            ))
+            ), outcome="not_visible")
 
         try:
             match_request, user_match = create_match_request(
@@ -345,7 +361,7 @@ class UserInteractionView(generics.CreateAPIView):
             raise _SwipeRejected(Response(
                 {"detail": "Not enough coins to send a like.", "code": "insufficient_coins"},
                 status=status.HTTP_402_PAYMENT_REQUIRED,
-            ))
+            ), outcome="insufficient_coins")
         except ValidationError as exc:
             raise _SwipeRejected(Response(
                 {"detail": exc.messages[0] if exc.messages else str(exc)},
@@ -409,6 +425,7 @@ class UndoSwipeView(generics.GenericAPIView):
                     )
             undone = interaction.interaction_type
             interaction.delete()
+            taste_engine.undo(user, int(target_id), undone)
 
         return Response({"undone": undone, "coins_refunded": refunded}, status=status.HTTP_200_OK)
 

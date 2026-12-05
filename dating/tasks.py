@@ -511,3 +511,15 @@ def recompute_account_health():
     from .services.health_service import recompute_all
 
     return f"recomputed {recompute_all()} bondmakers"
+
+
+@shared_task
+def rebuild_taste_profile(user_id):
+    """A few seconds after a burst of love / pass taps: relearn that seeker's taste."""
+    from django.core.cache import cache
+
+    from .services.taste_engine import rebuild
+
+    cache.delete(f"taste:rebuild:{user_id}")
+    profile = rebuild(user_id)
+    return f"taste {user_id}: {len(profile.weights)} weights"

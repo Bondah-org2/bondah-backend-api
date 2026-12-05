@@ -15,6 +15,12 @@ own traits, the same relationship goal, whether the other person is looking
 for someone like the seeker, shared hobbies and interests, and the same
 religion.
 
+Learned taste (dating/services/taste_engine.py): on top of what the seeker
+said they want, what they actually love. Every love tap counts, sent or not,
+plus passes, people loved by seekers with the same taste, and whether the
+other person's own taste likes the seeker back. The learned part weighs more
+as the seeker swipes more; a new seeker gets the stated-preference ranking.
+
 Only seekers who are visible themselves get recommendations.
 """
 
@@ -26,6 +32,7 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from dating.models import User, UserInteraction, Visibility
+from dating.services import taste_engine
 
 RESULT_SIZE = 20
 CANDIDATE_POOL = 300  # most recently active matches that get scored
@@ -59,6 +66,7 @@ class Recommendation:
     shared_qualities: list = field(default_factory=list)
     same_goal: bool = False
     shared_hobbies: int = 0
+    reasons: list = field(default_factory=list)
 
 
 def _years_ago(years: int) -> date:
@@ -152,16 +160,22 @@ def recommend(seeker, limit: int = RESULT_SIZE) -> list[Recommendation]:
         candidates(seeker)
         .select_related("verification_status")
         .only(
-            "id", "name", "gender", "bio", "profile_picture", "date_of_birth", "traits",
-            "hobbies", "interests", "dating_type", "preferred_gender", "religion",
-            "age_range_min", "age_range_max", "last_seen",
-            "verification_status__verified_badge",
+            "id", "name", "preferred_gender", "age_range_min", "age_range_max", "last_seen",
+            "verification_status__verified_badge", *taste_engine.FEATURE_FIELDS,
         )
         .order_by("-last_seen", "-id")[:CANDIDATE_POOL]
     )
     wanted = [q.lower() for q in (seeker.partner_qualities or []) if isinstance(q, str)]
     seeker_hobbies = _words(seeker.hobbies) | _words(seeker.interests)
 
-    scored = [_score(seeker, other, wanted, seeker_hobbies) for other in pool]
+    learned = taste_engine.insights(seeker, pool)
+    scored = []
+    for other in pool:
+        rec = _score(seeker, other, wanted, seeker_hobbies)
+        insight = learned.get(other.pk)
+        if insight:
+            rec.score += insight.total
+            rec.reasons = insight.reasons
+        scored.append(rec)
     scored.sort(key=lambda r: r.score, reverse=True)  # stable: recent activity breaks ties
     return scored[:limit]
