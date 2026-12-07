@@ -61,7 +61,7 @@ A failed event (unknown product, unknown user) is kept with its error. Fix the c
 
 Store prices snap to each store's price tiers; the app always shows the store's localized price. Migration `0068_seed_coin_packages` creates this catalog.
 
-**Apps in RevenueCat**: Play Store app `com.bondah.matchmaking` (service account JSON uploaded, Google developer notifications on) and App Store app `com.bondah.matchmaking` (In-App Purchase key uploaded).
+**Apps in RevenueCat**: Play Store app `com.bondah.match` (service account JSON uploaded, Google developer notifications on) and App Store app `com.bondah.match` (In-App Purchase key uploaded).
 
 **Webhook** (RevenueCat > Integrations > Webhooks):
 
@@ -88,7 +88,7 @@ Store prices snap to each store's price tiers; the app always shows the store's 
 | `bondah_prime_monthly` | Prime | 1 month | $19.99 |
 | `bondah_prime_3month` | Prime | 3 months | $49.99 |
 
-Create them as auto-renewing subscriptions in both stores (same IDs; on Google Play use one subscription per ID with a single base plan) and add them to the RevenueCat offering. Migration `0071_seed_subscription_plans` creates the plans and ends any subscription without a store transaction (those were created through the old open API without paying).
+Create them as auto-renewing subscriptions in both stores (same IDs; on Google Play use one subscription per ID with a single base plan, `p1m` or `p3m`; RevenueCat then reports `bondah_pro_monthly:p1m` and the backend ignores the suffix) and add them to the RevenueCat offering. Migration `0071_seed_subscription_plans` creates the plans and ends any subscription without a store transaction (those were created through the old open API without paying).
 
 | | Free | Pro | Prime |
 |---|---|---|---|

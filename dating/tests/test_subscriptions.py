@@ -121,6 +121,19 @@ class SubscriptionLifecycleTests(SubscriptionTestBase):
         self.assertEqual(ent.tier, "prime")
         self.assertTrue(ent.read_receipts and ent.global_access and ent.undo)
 
+    def test_google_product_id_with_base_plan_unlocks_the_plan(self):
+        self.event("INITIAL_PURCHASE", product="bondah_prime_3month:p3m", tx="GPA.1", store="PLAY_STORE")
+        self.assertEqual(entitlements_for(self.user).tier, "prime")
+        self.assertEqual(UserSubscription.objects.get().plan.google_product_id, "bondah_prime_3month")
+
+    def test_google_upgrade_replaces_the_old_plan(self):
+        now = timezone.now()
+        self.event("INITIAL_PURCHASE", product="bondah_pro_monthly:p1m", tx="GPA.1", store="PLAY_STORE", when=now)
+        later = now + timedelta(seconds=1)
+        self.event("INITIAL_PURCHASE", product="bondah_prime_monthly:p1m", tx="GPA.2", store="PLAY_STORE", when=later)
+        self.event("EXPIRATION", product="bondah_pro_monthly:p1m", tx="GPA.1", store="PLAY_STORE", when=later)
+        self.assertEqual(entitlements_for(self.user).tier, "prime")
+
     def test_late_older_event_is_ignored(self):
         now = timezone.now()
         self.event("INITIAL_PURCHASE", tx="orig-x", when=now)

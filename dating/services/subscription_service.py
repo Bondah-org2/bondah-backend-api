@@ -185,6 +185,8 @@ ACTIVATING = {
 
 
 def plan_for_product(product_id: str) -> SubscriptionPlan | None:
+    # RevenueCat names Google subscriptions "<subscription id>:<base plan id>"
+    product_id = (product_id or "").split(":", 1)[0]
     if not product_id:
         return None
     return SubscriptionPlan.objects.filter(
