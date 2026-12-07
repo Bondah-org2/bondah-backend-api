@@ -78,7 +78,7 @@ class PendingVisibilityListView(generics.ListAPIView):
                 Q(status="pending") | Q(renewal_status="pending"),
                 bondmaker=user,
             )
-            .select_related("owner")
+            .select_related("owner__verification_status")
             .order_by("-updated_at", "-id")
         )
 

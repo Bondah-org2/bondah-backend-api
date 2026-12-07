@@ -40,14 +40,18 @@ class ExploreSeekerSerializer(serializers.ModelSerializer):
     visibility = serializers.SerializerMethodField()
     is_my_client = serializers.BooleanField(read_only=True)
     bondmaker = serializers.SerializerMethodField()
+    is_verified = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = [
-            "id", "name", "age", "gender", "bio", "country", "profile_picture",
-            "visibility", "is_my_client", "bondmaker",
+            "id", "name", "age", "gender", "bio", "city", "country", "profile_picture",
+            "visibility", "is_my_client", "bondmaker", "is_verified",
         ]
         read_only_fields = fields
+
+    def get_is_verified(self, obj) -> bool:
+        return has_verified_badge(obj)
 
     def get_visibility(self, obj) -> str:
         return "public" if getattr(obj, "is_public", False) else "private"

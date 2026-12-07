@@ -9,8 +9,12 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ..models import SuggestedMatch, User, UserMatch, Visibility
-from ..serializers.users import SeekerProfilePageSerializer, has_verified_badge
+from ..models import MatchRequest, SuggestedMatch, User, UserMatch, Visibility
+from ..serializers.users import (
+    BondmakerSeekerProfileSerializer,
+    SeekerProfilePageSerializer,
+    has_verified_badge,
+)
 from ..services import recommendation_service
 
 
@@ -73,6 +77,11 @@ class SeekerPublicProfileView(generics.RetrieveAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = SeekerProfilePageSerializer
 
+    def get_serializer_class(self):
+        if self.request.user.is_matchmaker:
+            return BondmakerSeekerProfileSerializer
+        return SeekerProfilePageSerializer
+
     def get_object(self):
         viewer = self.request.user
         public_now = Visibility.objects.filter(
@@ -86,10 +95,22 @@ class SeekerPublicProfileView(generics.RetrieveAPIView):
         requested = UserMatch.objects.filter(
             user1=viewer, user2=OuterRef("pk"), match_request__status="pending"
         )
+        allowed = Q(Exists(public_now)) | Q(Exists(suggested_to_me))
+        if viewer.is_matchmaker:
+            # A bondmaker vets the people on their Explore grid (visible in their
+            # country), their clients and requesters, and anyone in their queue.
+            visible_now = Visibility.objects.filter(
+                owner=OuterRef("pk"), status="approved", expires_at__gt=timezone.now()
+            )
+            allowed |= (
+                Q(Exists(visible_now), country=viewer.country)
+                | Q(Exists(Visibility.objects.filter(owner=OuterRef("pk"), bondmaker=viewer)))
+                | Q(Exists(MatchRequest.objects.filter(requester=OuterRef("pk"), bondmaker=viewer)))
+            )
         qs = (
             User.objects.filter(pk=self.kwargs["pk"], is_active=True, is_matchmaker=False)
             .exclude(pk=viewer.pk)
-            .filter(Exists(public_now) | Exists(suggested_to_me))
+            .filter(allowed)
             .annotate(
                 is_public=Exists(public_now),
                 is_matched=Exists(matched),

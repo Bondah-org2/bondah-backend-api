@@ -4,6 +4,7 @@ from ..models import User, UserMatch, Visibility, MatchRequest
 from drf_spectacular.utils import extend_schema_field
 from typing import List, Optional
 from ..location_utils import calculate_distance, calculate_match_score
+from .users import has_verified_badge
 
 
 class UserMatchSerializer(serializers.ModelSerializer):
@@ -112,11 +113,15 @@ class MatchPersonSerializer(serializers.ModelSerializer):
     """Who is in a match request, as the bondmaker sees them in the queue."""
 
     age = serializers.ReadOnlyField()
+    is_verified = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ["id", "name", "age", "gender", "bio", "country", "city", "profile_picture"]
+        fields = ["id", "name", "age", "gender", "bio", "country", "city", "profile_picture", "is_verified"]
         read_only_fields = fields
+
+    def get_is_verified(self, obj) -> bool:
+        return has_verified_badge(obj)
 
 
 class MatchQueueSerializer(serializers.ModelSerializer):

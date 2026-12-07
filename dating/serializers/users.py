@@ -62,6 +62,49 @@ class SeekerProfilePageSerializer(PublicSeekerProfileSerializer):
         return "pending" if obj.is_requested else None
 
 
+class BondmakerSeekerProfileSerializer(SeekerProfilePageSerializer):
+    """The same profile as a bondmaker sees it: also who the person is live
+    through right now (public first) and until when."""
+
+    live_via = serializers.SerializerMethodField()
+    is_my_client = serializers.SerializerMethodField()
+
+    class Meta(SeekerProfilePageSerializer.Meta):
+        fields = SeekerProfilePageSerializer.Meta.fields + ["city", "country", "live_via", "is_my_client"]
+        read_only_fields = fields
+
+    def _active(self, obj):
+        if not hasattr(obj, "_active_visibilities"):
+            obj._active_visibilities = list(
+                Visibility.objects.filter(owner=obj, status="approved", expires_at__gt=timezone.now())
+                .select_related("bondmaker")
+                .order_by("-visibility", "-updated_at")  # public first
+            )
+        return obj._active_visibilities
+
+    def get_live_via(self, obj):
+        active = self._active(obj)
+        if not active:
+            return None
+        v = active[0]
+        b = v.bondmaker
+        return {
+            "visibility": v.visibility,
+            "expires_at": v.expires_at.isoformat() if v.expires_at else None,
+            "bondmaker": {
+                "id": b.id,
+                "name": b.name,
+                "avatar": b.bondmaker_profile_picture or b.profile_picture or None,
+                "verified": bool(b.is_matchmaker),
+            },
+        }
+
+    def get_is_my_client(self, obj) -> bool:
+        request = self.context.get("request")
+        viewer_id = getattr(getattr(request, "user", None), "id", None)
+        return any(v.bondmaker_id == viewer_id for v in self._active(obj))
+
+
 class UserSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, required=False)
 

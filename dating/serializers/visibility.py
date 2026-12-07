@@ -10,15 +10,20 @@ from ..services.visibility_services import (
     renewal_price,
 )
 from ..services import bondmaker_activity
+from .users import has_verified_badge
 from ..services.wallet_service import InsufficientFunds
 
 
 class VisibilityOwnerSerializer(serializers.ModelSerializer):
     age = serializers.ReadOnlyField()
+    is_verified = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ["id", "name", "age", "bio", "profile_picture"]
+        fields = ["id", "name", "age", "bio", "profile_picture", "is_verified"]
+
+    def get_is_verified(self, obj) -> bool:
+        return has_verified_badge(obj)
 
 
 class VisibilitySerializer(serializers.ModelSerializer):

@@ -110,3 +110,56 @@ class SeekerPublicProfileTests(APITestCase):
         self.assertEqual(Report.objects.get().reported_user, self.public)
         self.assertEqual(report(self.bondmaker).status_code, 404)
         self.assertEqual(report(self.viewer).status_code, 400)
+
+
+@override_settings(**TEST_OVERRIDES)
+class BondmakerViewsSeekerTests(APITestCase):
+    """A bondmaker opening a seeker from Explore, their requests or their queue."""
+
+    def setUp(self):
+        later = timezone.now() + timedelta(days=2)
+        self.me = User.objects.create_user(
+            email="me@example.com", password="Pass123!", name="Me", is_matchmaker=True, country="Ghana"
+        )
+        self.other_bm = User.objects.create_user(
+            email="other@example.com", password="Pass123!", name="Other", is_matchmaker=True, country="Ghana"
+        )
+        self.private_here = User.objects.create_user(
+            email="ph@example.com", password="Pass123!", name="Ama", country="Ghana", city="Accra"
+        )
+        self.private_abroad = User.objects.create_user(
+            email="pa@example.com", password="Pass123!", name="Ola", country="Nigeria"
+        )
+        self.requester = User.objects.create_user(
+            email="rq@example.com", password="Pass123!", name="Kofi", country="Nigeria"
+        )
+        Visibility.objects.create(
+            owner=self.private_here, bondmaker=self.other_bm, visibility="private", status="approved", expires_at=later
+        )
+        Visibility.objects.create(
+            owner=self.private_abroad, bondmaker=self.other_bm, visibility="private", status="approved",
+            expires_at=later,
+        )
+        # Asked to be visible through me, not answered yet
+        Visibility.objects.create(owner=self.requester, bondmaker=self.me, visibility="public", status="pending")
+        self.client.force_authenticate(user=self.me)
+
+    def _get(self, user):
+        return self.client.get(reverse("seeker-public-profile", args=[user.id]))
+
+    def test_sees_private_seekers_in_their_country_with_who_they_are_live_through(self):
+        response = self._get(self.private_here)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["city"], "Accra")
+        self.assertEqual(response.data["live_via"]["bondmaker"]["id"], self.other_bm.id)
+        self.assertEqual(response.data["live_via"]["visibility"], "private")
+        self.assertIsNotNone(response.data["live_via"]["expires_at"])
+        self.assertIs(response.data["is_my_client"], False)
+        self.assertNotIn("email", response.data)
+
+    def test_sees_people_who_asked_them_but_not_private_seekers_abroad(self):
+        response = self._get(self.requester)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.data["live_via"])
+        self.assertEqual(self._get(self.private_abroad).status_code, status.HTTP_404_NOT_FOUND)

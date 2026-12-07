@@ -66,7 +66,8 @@ def explore_queryset(bondmaker, params):
     """Visible love seekers in the bondmaker's country, filtered.
 
     Query params: search, gender, min_age, max_age, visibility (public|private),
-    online_only, max_distance (km, needs the bondmaker's location).
+    online_only, max_distance (km, needs the bondmaker's location), category
+    (a specialisation key: seekers visible through a bondmaker with it).
     """
     if not bondmaker.country:
         return User.objects.none()
@@ -85,6 +86,7 @@ def explore_queryset(bondmaker, params):
             is_my_client=Exists(active.filter(bondmaker=bondmaker)),
         )
         .filter(is_visible=True)
+        .select_related("verification_status")
         .prefetch_related(
             Prefetch(
                 "visibility_settings",
@@ -110,6 +112,10 @@ def explore_queryset(bondmaker, params):
         qs = qs.filter(date_of_birth__lte=_years_ago(min_age))
     if max_age:
         qs = qs.filter(date_of_birth__gt=_years_ago(max_age + 1))
+
+    category = (params.get("category") or "").strip().lower()
+    if category and category != "all":
+        qs = qs.filter(Exists(active.filter(bondmaker__specialisations__category=category)))
 
     visibility = params.get("visibility")
     if visibility == "public":

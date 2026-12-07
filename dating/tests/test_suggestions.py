@@ -19,7 +19,16 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from dating.models import Activity, Chat, MatchRequest, SuggestedMatch, Visibility, Wallet
+from dating.models import (
+    Activity,
+    Chat,
+    MatchRequest,
+    Specialisation,
+    SuggestedMatch,
+    UserVerificationStatus,
+    Visibility,
+    Wallet,
+)
 from dating.services import match_service, wallet_service
 
 User = get_user_model()
@@ -124,6 +133,24 @@ class ExploreTests(SuggestionFixture):
         self.assertEqual(set(self.explore(max_age=27)), {self.seeker.id})
         self.assertEqual(set(self.explore(min_age=28)), {self.client_user.id})
         self.assertEqual(set(self.explore(search="ko")), {self.client_user.id})
+
+    def test_category_keeps_seekers_visible_through_a_bondmaker_with_that_specialty(self):
+        lgbtq, _ = Specialisation.objects.get_or_create(category="lgbtq")
+        self.other_bm.specialisations.add(lgbtq)
+
+        self.assertEqual(set(self.explore(category="lgbtq")), {self.seeker.id})
+        self.assertEqual(set(self.explore(category="marriage")), set())
+        self.assertEqual(set(self.explore(category="all")), {self.client_user.id, self.seeker.id})
+
+    def test_cards_carry_city_and_the_verified_badge(self):
+        UserVerificationStatus.objects.update_or_create(user=self.seeker, defaults={"verified_badge": True})
+        User.objects.filter(pk=self.seeker.pk).update(city="Accra")
+
+        rows = self.explore()
+
+        self.assertEqual(rows[self.seeker.id]["city"], "Accra")
+        self.assertTrue(rows[self.seeker.id]["is_verified"])
+        self.assertFalse(rows[self.client_user.id]["is_verified"])
 
     def test_pages_with_a_cursor(self):
         for i in range(25):

@@ -105,7 +105,10 @@ class MatchQueueView(generics.ListAPIView):
                 # Past the reply window but not swept yet: already refunded soon.
                 created_at__gt=timezone.now() - REQUEST_TTL,
             )
-            .select_related("requester", "user_match", "user_match__user2")
+            .select_related(
+                "requester__verification_status",
+                "user_match__user2__verification_status",
+            )
             .order_by("-created_at")
         )
 
@@ -129,7 +132,11 @@ class SentLikesView(generics.ListAPIView):
     def get_queryset(self):
         qs = (
             MatchRequest.objects.filter(requester=self.request.user)
-            .select_related("bondmaker", "user_match", "user_match__user2", "user_match__chat")
+            .select_related(
+                "bondmaker",
+                "user_match__user2__verification_status",
+                "user_match__chat",
+            )
             .order_by("-created_at", "-id")
         )
         status_param = self.request.query_params.get("status")
