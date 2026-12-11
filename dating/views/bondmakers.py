@@ -19,7 +19,8 @@ GENDER_FILTERS = {"male", "female"}
 from django.contrib.auth import get_user_model
 from rest_framework import filters
 from ..serializers import UserProfileDetailSerializer, PublicBondmakerProfileSerializer, BondmakerSubscriptionSerializer, SubscribeBondmakerSerializer, PendingMatchUserSerializer, BondmakerProfileUpdateSerializer, BondmakerSpecialisationSerializer, BondmakerSearchListSerializer, SpecialisationCategorySerializer, BondmakerDashboardSerializer, BondmakerAnalyticsSerializer, MatchedUserSerializer, SubscribeSerializer
-from ..serializers.bondmakers import BondmakerProfilePageSerializer, LiveProfileSerializer, ReportBondmakerSerializer
+from ..serializers.bondmakers import BondmakerBadgesSerializer, BondmakerProfilePageSerializer, LiveProfileSerializer, ReportBondmakerSerializer
+from ..services import bondmaker_badges
 from rest_framework import permissions
 from ..permissions import IsApprovedBondmaker
 from rest_framework.views import APIView
@@ -665,6 +666,17 @@ class BondmakerDashboardView(generics.GenericAPIView):
 
         serializer = self.get_serializer(data)
         return Response(serializer.data)
+
+
+@extend_schema(tags=["Bondmaker"])
+class BondmakerBadgesView(generics.GenericAPIView):
+    """bondmaker/badges/: the signed-in bondmaker's badge showroom."""
+
+    serializer_class = BondmakerBadgesSerializer
+    permission_classes = [IsAuthenticated, IsApprovedBondmaker]
+
+    def get(self, request, *args, **kwargs):
+        return Response(self.get_serializer(bondmaker_badges.showroom(request.user)).data)
 
 
 @extend_schema(

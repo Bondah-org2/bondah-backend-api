@@ -162,6 +162,7 @@ from .bondmakers import (  # noqa: F401
     AllSubscribedUsersListView,
     BondmakerAcceptedMatchesView,
     BondmakerAnalyticsView,
+    BondmakerBadgesView,
     BondmakerDashboardView,
     BondmakerPendingMatchListView,
     BondmakerProfileDetailView,

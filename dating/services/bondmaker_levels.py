@@ -4,6 +4,10 @@ from dataclasses import dataclass
 
 MATCHES_PER_LEVEL = 50
 
+# A match counts from acceptance; "Mark as successful" moves it on to completed,
+# which must not take the level back down.
+COUNTED_STATUSES = ("accepted", "completed")
+
 
 @dataclass(frozen=True)
 class LevelProgress:

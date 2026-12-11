@@ -3,7 +3,8 @@
 from django.utils import timezone
 from django.core.cache import cache
 
-from .bondmaker_levels import progress_for
+from .bondmaker_badges import top_badge_key
+from .bondmaker_levels import COUNTED_STATUSES, progress_for
 from ..models import (
     MatchRequest,
     Visibility,
@@ -57,7 +58,7 @@ class BondmakerDashboardService:
     # ==========================
     def _get_level_metrics(self):
         total_accepted_matches = MatchRequest.objects.filter(
-            bondmaker=self.user, status="accepted"
+            bondmaker=self.user, status__in=COUNTED_STATUSES
         ).count()
 
         progress = progress_for(total_accepted_matches)
@@ -66,6 +67,7 @@ class BondmakerDashboardService:
             "total_matches": total_accepted_matches,
             "matches_to_next_level": progress.matches_to_next_level,
             "progress_to_next_level": progress.progress_percentage,
+            "badge": top_badge_key(total_accepted_matches),
         }
 
     # ==========================

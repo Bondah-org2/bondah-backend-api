@@ -6,6 +6,7 @@ from django.db.models import F
 
 from ..media_refs import MediaRefsMixin
 from ..services import feed_service, media_previews
+from ..services.bondmaker_badges import badge_keys_for
 
 
 class PostCommentSerializer(serializers.ModelSerializer):
@@ -73,9 +74,19 @@ class PreviewsMixin:
             )
         return root._previews
 
+    def author_badges(self, obj) -> dict:
+        """{bondmaker author id: badge key} for the whole page, in one query."""
+        root = self if self.parent is None else self.parent
+        if not hasattr(root, "_author_badges"):
+            page = root.instance if self.parent is not None else [obj]
+            ids = {item.author_id for item in page if item.author.is_matchmaker}
+            root._author_badges = badge_keys_for(ids)
+        return root._author_badges
 
-def _author_card(user, previews=None):
-    """`previews` adds the small avatar; without it the app uses the original."""
+
+def _author_card(user, previews=None, badges=None):
+    """`previews` adds the small avatar; without it the app uses the original.
+    `badges` ({bondmaker id: badge key}) adds a bondmaker author's badge."""
     picture = _author_picture(user)
     verification = getattr(user, "verification_status", None)
     return {
@@ -87,6 +98,7 @@ def _author_card(user, previews=None):
         "profile_picture_preview": (previews or {}).get(picture),
         "is_bondmaker": bool(user.is_matchmaker),
         "verified": bool(verification and verification.verified_badge),
+        "badge": (badges or {}).get(user.id) if user.is_matchmaker else None,
     }
 
 
@@ -117,7 +129,7 @@ class PostCommentCreateSerializer(PreviewsMixin, serializers.ModelSerializer):
         read_only_fields = ["author", "likes_count", "is_edited", "created_at"]
 
     def get_author_card(self, obj):
-        return _author_card(obj.author, self.previews(obj))
+        return _author_card(obj.author, self.previews(obj), self.author_badges(obj))
 
     def get_is_liked(self, obj) -> bool:
         return bool(getattr(obj, "liked", False))
@@ -226,7 +238,7 @@ class PostSerializer(PreviewsMixin, MediaRefsMixin, serializers.ModelSerializer)
         return super().validate(attrs)
 
     def get_author_card(self, obj):
-        return _author_card(obj.author, self.previews(obj))
+        return _author_card(obj.author, self.previews(obj), self.author_badges(obj))
 
     def preview_refs(self, obj):
         return [_author_picture(obj.author), *(obj.image_urls or []), *(obj.video_thumbnail or [])]

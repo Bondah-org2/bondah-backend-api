@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from . import wallet_service
 from .analytics_constants import ALLOWED_PERIODS, CHART_POINTS, DEFAULT_PERIOD_DAYS
-from .bondmaker_levels import level_for
+from .bondmaker_levels import COUNTED_STATUSES, level_for
 from ..models import (
     MatchRequest,
     Visibility,
@@ -31,7 +31,6 @@ from ..models import (
 
 # Constants
 CACHE_TIMEOUT_SECONDS = 600  # 10 min cache
-MATCH_STATUS_ACCEPTED = "accepted"
 VISIBILITY_APPROVED = "approved"
 INTERACTION_LIKE = "like"
 TRENDING_STORIES = 3
@@ -166,8 +165,9 @@ class BondmakerAnalyticsService:
     # ==========================
     def _accepted_matches(self):
         # Counted when accepted; older rows without decided_at fall back to created_at.
+        # Completed ("Mark as successful") matches were accepted first, so they count too.
         return MatchRequest.objects.filter(
-            bondmaker=self.user, status=MATCH_STATUS_ACCEPTED
+            bondmaker=self.user, status__in=COUNTED_STATUSES
         ).annotate(at=Coalesce("decided_at", "created_at"))
 
     def _likes(self):

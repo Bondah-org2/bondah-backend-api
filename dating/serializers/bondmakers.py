@@ -7,6 +7,7 @@ from ..constants import QUESTION_UI_CONFIG
 from ..media_refs import MediaRefsMixin
 from ..models import User, UserSecurityQuestion, UserSocialHandle, BondmakerSubscription, SuggestedMatch, Visibility, Specialisation, Report
 from ..models.username import UsernameValidation, validate_username_format
+from ..services.bondmaker_badges import badge_keys_for
 from .users import IdentityFieldsMixin, SimpleUserSerializer, UserSecurityQuestionDisplaySerializer, UserSecurityQuestionUpdateSerializer, has_verified_badge
 
 
@@ -41,6 +42,7 @@ class PublicBondmakerProfileSerializer(serializers.ModelSerializer):
     # Set by PublicBondmakerListView, which only lists verified bondmakers.
     verified = serializers.BooleanField(read_only=True, default=False)
     recent_photos = serializers.SerializerMethodField()
+    badge = serializers.SerializerMethodField()
     # accepted_match_count = serializers.IntegerField(read_only=True)
     speciality = serializers.SlugRelatedField(
         slug_field="category",
@@ -63,12 +65,21 @@ class PublicBondmakerProfileSerializer(serializers.ModelSerializer):
             # "accepted_match_count",
             "speciality",
             "verified",
+            "badge",
             "recent_photos",
         ]
 
         read_only_fields = [
             "age",
         ]
+
+    def get_badge(self, obj) -> str | None:
+        """Highest badge earned; one grouped query for the whole page."""
+        root = self if self.parent is None else self.parent
+        if not hasattr(root, "_badges"):
+            page = root.instance if self.parent is not None else [obj]
+            root._badges = badge_keys_for([item.id for item in page])
+        return root._badges.get(obj.id)
 
     def get_recent_photos(self, obj) -> list[dict]:
         """Latest Bond Story photos, newest first, when the view prefetched
@@ -388,6 +399,8 @@ class BondmakerDashboardSerializer(serializers.Serializer):
     total_matches = serializers.IntegerField()
     matches_to_next_level = serializers.IntegerField()
     progress_to_next_level = serializers.FloatField()
+    # Highest badge earned, or null (see services/bondmaker_badges.py)
+    badge = serializers.CharField(allow_null=True)
 
     def get_level_label(self, obj) -> str:
         level = obj.get("level", 1) if isinstance(obj, dict) else getattr(obj, "level", 1)
@@ -409,6 +422,25 @@ class BondmakerDashboardSerializer(serializers.Serializer):
     # daily_tasks = serializers.ListField()
     # streak_days = serializers.IntegerField()
     # badges = serializers.ListField()
+class BondmakerBadgeSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    level = serializers.IntegerField()
+    rarity = serializers.CharField()
+    min_matches = serializers.IntegerField()
+    earned = serializers.BooleanField()
+    earned_at = serializers.DateTimeField(allow_null=True)
+    owned_by_percent = serializers.FloatField()
+
+
+class BondmakerBadgesSerializer(serializers.Serializer):
+    """The badge showroom: every badge, lowest first."""
+
+    full_name = serializers.CharField()
+    level = serializers.IntegerField()
+    total_matches = serializers.IntegerField()
+    badges = BondmakerBadgeSerializer(many=True)
+
+
 class AnalyticsChartPointSerializer(serializers.Serializer):
     date = serializers.DateField()
     matches = serializers.IntegerField()

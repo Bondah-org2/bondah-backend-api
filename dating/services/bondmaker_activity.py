@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from dating.models import Activity, MatchRequest
 
-from .bondmaker_levels import MATCHES_PER_LEVEL, level_for
+from .bondmaker_levels import COUNTED_STATUSES, MATCHES_PER_LEVEL, level_for
 
 # A follow, unfollow, follow again inside this window is one entry.
 FOLLOW_REPEAT_WINDOW = timedelta(hours=24)
@@ -59,7 +59,7 @@ def new_follower(*, follower_id: int, bondmaker_id: int) -> Activity | None:
 
 def level_unlocked_if_reached(bondmaker_id: int) -> Activity | None:
     """Call after a match is accepted: logs the level the bondmaker just reached."""
-    total = MatchRequest.objects.filter(bondmaker_id=bondmaker_id, status="accepted").count()
+    total = MatchRequest.objects.filter(bondmaker_id=bondmaker_id, status__in=COUNTED_STATUSES).count()
     if total == 0 or total % MATCHES_PER_LEVEL:
         return None
     level = level_for(total)

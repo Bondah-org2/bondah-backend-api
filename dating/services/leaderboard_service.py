@@ -20,6 +20,7 @@ from django.db.models import Avg, Count, Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from dating.models import AccountHealth, MatchRequest, Message, User, Visibility
+from dating.services import bondmaker_badges
 
 WEIGHTS = {
     "successful_matches": 0.40,
@@ -91,7 +92,7 @@ def _speed(took) -> float:
 
 def build(country: str, period: str) -> dict:
     """The ranked board for a country and period (cached)."""
-    key = f"leaderboard:v1:{country}:{period}"
+    key = f"leaderboard:v2:{country}:{period}"
     cached = cache.get(key)
     if cached is not None:
         return cached
@@ -153,6 +154,7 @@ def build(country: str, period: str) -> dict:
             "id", "name", "username", "profile_picture", "bondmaker_profile_picture"
         )
     }
+    badges = bondmaker_badges.badge_keys_for(list(people))
     top = []
     for e in ranked[:TOP]:
         u = people.get(e["id"])
@@ -163,6 +165,7 @@ def build(country: str, period: str) -> dict:
             "name": u.name,
             "username": u.username,
             "profile_picture": u.bondmaker_profile_picture or u.profile_picture or None,
+            "badge": badges.get(u.id),
         })
 
     board = {

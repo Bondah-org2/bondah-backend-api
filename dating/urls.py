@@ -236,6 +236,7 @@ from .views import (
     SpecialisationCategoryListView,
     BondmakerDashboardView,
     BondmakerAnalyticsView,
+    BondmakerBadgesView,
     VisibilityStatusView,
     UserMatchedListView,
     IncomingPendingMatchListView,
@@ -1089,6 +1090,7 @@ urlpatterns = [
         BondmakerDashboardView.as_view(),
         name="bondmaker-dashboard",
     ),
+    path("bondmaker/badges/", BondmakerBadgesView.as_view(), name="bondmaker-badges"),
     path(
         "bondmaker/analytics/",
         BondmakerAnalyticsView.as_view(),

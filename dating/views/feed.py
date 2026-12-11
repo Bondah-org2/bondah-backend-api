@@ -6,7 +6,7 @@ from django.shortcuts import get_object_or_404
 from ..pagination import ActivityFeedPagination
 from django.db.models import Exists, F, OuterRef
 from django.utils import timezone
-from ..services import daily_tasks, feed_service, media_previews
+from ..services import bondmaker_badges, daily_tasks, feed_service, media_previews
 from ..permissions import IsBondmakerOrReadOnly
 from ..models import Activity, Post, PostComment, PostInteraction, PostReport, BondmakerSubscription, CommentInteraction
 from rest_framework import serializers
@@ -331,9 +331,10 @@ class FollowingListView(generics.ListAPIView):
     def list(self, request, *args, **kwargs):
         page = self.paginate_queryset(self.get_queryset())
         previews = media_previews.previews_for(_author_picture(f.bondmaker) for f in page)
+        badges = bondmaker_badges.badge_keys_for([f.bondmaker_id for f in page])
         return self.get_paginated_response(
             [
-                {**_author_card(f.bondmaker, previews), "following": True, "followed_at": f.start_date}
+                {**_author_card(f.bondmaker, previews, badges), "following": True, "followed_at": f.start_date}
                 for f in page
             ]
         )
