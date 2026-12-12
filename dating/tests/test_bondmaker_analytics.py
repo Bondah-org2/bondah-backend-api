@@ -115,6 +115,19 @@ class BondmakerAnalyticsTests(TestCase):
         self.assertEqual(data["earnings_coins"], 140)
         self.assertEqual(data["earnings"], 7.0)
 
+    def test_earnings_without_a_cash_rate_show_as_zero_dollars(self):
+        # Withdrawals closed: no rate set yet. Analytics must still load.
+        PlatformSettings.objects.update_or_create(pk=1, defaults={"coin_cash_rate_usd": None})
+        cache.clear()
+        WalletTransaction.objects.create(
+            user=self.bondmaker, tx_type="credit", amount=100, payment_method="match_request_earning",
+            status="completed",
+        )
+        data = BondmakerAnalyticsService(self.bondmaker, days=30).get_analytics()
+        self.assertEqual(data["earnings_coins"], 100)
+        self.assertEqual(data["earnings"], 0.0)
+        self.assertEqual(sum(point["earnings"] for point in data["chart_data"]), 0.0)
+
     def test_chart_covers_the_period_in_even_slices(self):
         self._accepted(0)
         self._accepted(170)

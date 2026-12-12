@@ -353,7 +353,8 @@ class BondmakerAnalyticsService:
         if not coins:
             return Decimal("0")
         if not hasattr(self, "_rate"):
-            self._rate = PlatformSettings.current().coin_cash_rate_usd
+            # No rate until Team Bondah opens withdrawals: earnings show as $0.
+            self._rate = PlatformSettings.current().coin_cash_rate_usd or Decimal("0")
         return (Decimal(coins) * self._rate).quantize(Decimal("0.01"))
 
     def _calculate_growth(self, current, previous):
