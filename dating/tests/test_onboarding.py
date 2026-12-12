@@ -24,6 +24,7 @@ from dating.models import (
     DocumentVerification,
     EmailVerification,
     SelfieVerification,
+    Specialisation,
     UserSecurityQuestion,
     UserSocialHandle,
 )
@@ -57,6 +58,7 @@ def complete_application(user):
     user.bondmaker_profile_picture = PHOTO
     user.bondmaker_skills = ["Networking"]
     user.save()
+    user.specialisations.set([Specialisation.objects.get_or_create(category="marriage")[0]])
     for q in ("data_protection", "scam_prevention", "user_verification"):
         UserSecurityQuestion.objects.update_or_create(
             user=user, question_type=q, defaults={"response_text": "A careful answer."}
@@ -172,6 +174,20 @@ class BondmakerProfileStepTests(Fixture):
         self.assertEqual(self.user.bondmaker_skills, ["Networking", "Creativity"])
         self.assertEqual(UserSocialHandle.objects.filter(user=self.user).count(), 1)
 
+    def test_specialties_are_saved_and_replaced(self):
+        res = self.patch({"speciality": ["marriage", "christian", "marriage"]})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(sorted(res.json()["data"]["speciality"]), ["christian", "marriage"])
+        self.assertEqual(self.patch({"speciality": ["casual"]}).status_code, 200)
+        self.assertEqual(list(self.user.specialisations.values_list("category", flat=True)), ["casual"])
+
+    def test_specialties_need_one_to_five_known_keys(self):
+        self.assertEqual(self.patch({"speciality": []}).status_code, 400)
+        self.assertEqual(self.patch({"speciality": ["astrology"]}).status_code, 400)
+        six = ["casual", "lgbtq", "sugar", "marriage", "elite", "career"]
+        self.assertEqual(self.patch({"speciality": six}).status_code, 400)
+        self.assertFalse(self.user.specialisations.exists())
+
     def test_bad_choice_is_rejected(self):
         res = self.patch({"provides_guidance": "maybe"})
         self.assertEqual(res.status_code, 400)
@@ -199,6 +215,14 @@ class ApplicationTests(Fixture):
         self.assertEqual(res.status_code, 400)
         self.assertEqual(res.json()["code"], "incomplete")
         self.assertIn("answer:data_protection", res.json()["missing"])
+        self.assertIn("specialisations", res.json()["missing"])
+
+    def test_application_without_specialties_cannot_be_submitted(self):
+        complete_application(self.user)
+        self.user.specialisations.clear()
+        res = self.submit()
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.json()["missing"], ["specialisations"])
 
     def test_submit_ties_document_selfie_and_snapshot_together(self):
         doc = complete_application(self.user)
@@ -208,6 +232,7 @@ class ApplicationTests(Fixture):
         self.assertEqual(app.document_id, doc.pk)
         self.assertIsNotNone(app.selfie_id)
         self.assertEqual(app.snapshot["answers"]["business_service"], "business")
+        self.assertEqual(app.snapshot["specialisations"], ["marriage"])
         self.assertEqual(self.submit().status_code, 409)
 
     def test_pending_applicant_waits_or_uses_seeker_mode(self):

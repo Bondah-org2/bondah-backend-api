@@ -157,6 +157,8 @@ def application_missing(user) -> list[str]:
         missing.append("profile_picture")
     if not user.bondmaker_skills:
         missing.append("skills")
+    if not user.specialisations.exists():
+        missing.append("specialisations")
 
     answered = set(
         UserSecurityQuestion.objects.filter(user=user, question_type__in=APPLICATION_REQUIRED_ANSWERS)
@@ -206,6 +208,7 @@ def _snapshot(user) -> dict:
         "bondmaker_bio": user.bondmaker_bio,
         "thought_leadership": user.thought_leadership,
         "skills": list(user.bondmaker_skills or []),
+        "specialisations": sorted(user.specialisations.values_list("category", flat=True)),
         "answers": answers,
         "social_handles": [
             {"platform": h.platform, "url": h.url}

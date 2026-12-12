@@ -150,6 +150,7 @@ WORK_ANSWER_FIELDS = {"business_type": "business_service", "provides_guidance": 
 CHOICE_ALIASES = {"community_service": "community"}
 MAX_SKILLS = 15
 MAX_SOCIAL_HANDLES = 10
+MAX_SPECIALISATIONS = 5
 
 
 class SocialHandleInputSerializer(serializers.Serializer):
@@ -181,6 +182,14 @@ class BondmakerProfileUpdateSerializer(IdentityFieldsMixin, MediaRefsMixin, seri
     business_type = serializers.CharField(write_only=True, required=False)
     provides_guidance = serializers.CharField(write_only=True, required=False)
     social_handles = SocialHandleInputSerializer(many=True, write_only=True, required=False)
+    # Required to apply: the kinds of matchmaking this bondmaker offers
+    speciality = serializers.SlugRelatedField(
+        slug_field="category",
+        queryset=Specialisation.objects.all(),
+        many=True,
+        source="specialisations",
+        required=False,
+    )
 
     class Meta:
         model = User
@@ -201,6 +210,7 @@ class BondmakerProfileUpdateSerializer(IdentityFieldsMixin, MediaRefsMixin, seri
             "business_type",
             "provides_guidance",
             "social_handles",
+            "speciality",
             "bondmaker_profile_picture",
             "bondmaker_cover_picture",
         ]
@@ -239,6 +249,14 @@ class BondmakerProfileUpdateSerializer(IdentityFieldsMixin, MediaRefsMixin, seri
         if len(cleaned) > MAX_SKILLS:
             raise serializers.ValidationError(f"Add up to {MAX_SKILLS} skills.")
         return cleaned
+
+    def validate_speciality(self, value):
+        unique = list(dict.fromkeys(value))
+        if not unique:
+            raise serializers.ValidationError("Choose at least one specialty.")
+        if len(unique) > MAX_SPECIALISATIONS:
+            raise serializers.ValidationError(f"Choose up to {MAX_SPECIALISATIONS} specialties.")
+        return unique
 
     def validate_social_handles(self, value):
         if len(value) > MAX_SOCIAL_HANDLES:
@@ -281,10 +299,14 @@ class BondmakerProfileUpdateSerializer(IdentityFieldsMixin, MediaRefsMixin, seri
     def update(self, instance, validated_data):
         answers = validated_data.pop("_answers", {})
         handles = validated_data.pop("social_handles", None)
+        specialisations = validated_data.pop("specialisations", None)
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
+
+        if specialisations is not None:
+            instance.specialisations.set(specialisations)
 
         for question_type, (text, choice) in answers.items():
             UserSecurityQuestion.objects.update_or_create(
