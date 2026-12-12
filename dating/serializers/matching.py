@@ -218,6 +218,8 @@ class SentLikeSerializer(serializers.ModelSerializer):
 
 class UserSwipeCardSerializer(serializers.ModelSerializer):
     bondmaker = serializers.SerializerMethodField()
+    # Liveness-verified badge; the deck select_related()s the status row
+    is_verified = serializers.SerializerMethodField()
     # distance_km = serializers.SerializerMethodField()
 
     class Meta:
@@ -231,9 +233,21 @@ class UserSwipeCardSerializer(serializers.ModelSerializer):
             "hobbies",
             "interests",
             "profile_picture",
+            # The card's photo story and the full profile sheet
+            "profile_gallery",
             "looking_for",
+            "dating_type",
+            "job_title",
+            "city",
+            "country",
+            "is_verified",
             "bondmaker",
         ]
+
+    def get_is_verified(self, obj) -> bool:
+        from .users import has_verified_badge
+
+        return has_verified_badge(obj)
 
     def get_bondmaker(self, obj) -> List:
         prefetched = getattr(obj, "active_public_visibilities", None)
@@ -251,6 +265,7 @@ class UserSwipeCardSerializer(serializers.ModelSerializer):
             return {
                 "id": bondmaker_user.id,
                 "name": bondmaker_user.name,
+                "username": bondmaker_user.username,
                 "avatar": bondmaker_user.profile_picture,
                 "verified": bondmaker_user.is_matchmaker,
             }

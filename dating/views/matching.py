@@ -643,8 +643,8 @@ class UserSwipeDeckView(generics.ListAPIView):
         else:
             visible_users = visible_users.order_by("-last_seen", "id")
 
-        # One query for every card's bondmaker (the serializer reads this).
-        return visible_users.prefetch_related(
+        # One query for every card's bondmaker; the verified badge comes joined.
+        return visible_users.select_related("verification_status").prefetch_related(
             Prefetch(
                 "visibility_settings",
                 queryset=Visibility.objects.filter(

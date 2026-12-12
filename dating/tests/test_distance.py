@@ -79,6 +79,15 @@ class SwipeDeckDistanceTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual([r["name"] for r in response.data["results"]], ["near@example.com"])
 
+    def test_card_carries_the_full_profile(self):
+        # The card's photo story and the full profile sheet read these
+        response = self.client.get(reverse("user-swipe-deck"), {"max_distance": 50})
+        card = response.data["results"][0]
+        for key in ("profile_gallery", "dating_type", "job_title", "city", "country", "is_verified"):
+            self.assertIn(key, card)
+        self.assertFalse(card["is_verified"])
+        self.assertIn("username", card["bondmaker"])
+
     def test_wider_distance_includes_both_nearest_first(self):
         response = self.client.get(reverse("user-swipe-deck"), {"max_distance": 500})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
