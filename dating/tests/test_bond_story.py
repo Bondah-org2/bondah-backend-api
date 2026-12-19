@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.test.utils import override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -195,6 +197,23 @@ class EngagementTests(BondStoryFixture):
         self.as_user(self.seeker)
         self.assertEqual(self.client.get(self.comments_url(p)).data["results"], [])
 
+    def test_comments_refuse_contact_details_and_bad_language(self):
+        p = self.post()
+        self.as_user(self.seeker)
+        for text, reason in (("Call 0803 123 4567", "contact"), ("send nudes", "sexual"), ("you idiot", "abusive")):
+            r = self.client.post(self.comments_url(p), {"content": text}, format="json")
+            self.assertEqual(r.status_code, 400, text)
+            self.assertEqual(r.data["reason"], [reason])
+            self.assertEqual(list(r.data)[0], "content")  # the app shows the first message
+        p.refresh_from_db()
+        self.assertEqual((p.comments_count, PostComment.objects.count()), (0, 0))
+
+        # A clean comment can't be edited into a bad one
+        c = self.client.post(self.comments_url(p), {"content": "Love this"}, format="json").data
+        detail = reverse("post-comments-detail", kwargs={"post_pk": p.pk, "pk": c["id"]})
+        self.assertEqual(self.client.patch(detail, {"content": "f u c k this"}, format="json").status_code, 400)
+        self.assertEqual(PostComment.objects.get().content, "Love this")
+
     def test_comment_like(self):
         p = self.post()
         comment = PostComment.objects.create(post=p, author=self.author, content="Thanks all")
@@ -204,6 +223,39 @@ class EngagementTests(BondStoryFixture):
         rows = self.client.get(self.comments_url(p)).data["results"]
         self.assertTrue(rows[0]["is_liked"])
         self.assertEqual(self.client.post(url).data["likes_count"], 0)
+
+    def test_comment_sort_orders(self):
+        p = self.post()
+        first = PostComment.objects.create(post=p, author=self.author, content="first", likes_count=1)
+        second = PostComment.objects.create(post=p, author=self.author, content="second", likes_count=5)
+        third = PostComment.objects.create(post=p, author=self.author, content="third", likes_count=1)
+        self.as_user(self.seeker)
+
+        def ids(sort=None):
+            params = {"sort": sort} if sort else {}
+            return [c["id"] for c in self.client.get(self.comments_url(p), params).data["results"]]
+
+        self.assertEqual(ids(), [first.id, second.id, third.id])
+        self.assertEqual(ids("all"), [first.id, second.id, third.id])
+        self.assertEqual(ids("new"), [third.id, second.id, first.id])
+        # Most liked first; equal likes keep the order they were written
+        self.assertEqual(ids("top"), [second.id, first.id, third.id])
+
+    def test_comment_list_queries_do_not_grow_with_the_page(self):
+        p = self.post()
+        self.as_user(self.seeker)
+
+        def queries():
+            with CaptureQueriesContext(connection) as ctx:
+                self.assertEqual(self.client.get(self.comments_url(p), {"sort": "top"}).status_code, 200)
+            return len(ctx)
+
+        for i in range(2):
+            PostComment.objects.create(post=p, author=self.user(f"Early {i}", is_matchmaker=i == 0), content="hi")
+        few = queries()
+        for i in range(6):
+            PostComment.objects.create(post=p, author=self.user(f"Late {i}", is_matchmaker=i % 2 == 0), content="hi")
+        self.assertEqual(queries(), few)
 
 
 class ReportTests(BondStoryFixture):

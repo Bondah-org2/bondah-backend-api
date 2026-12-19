@@ -5,7 +5,7 @@ from ..models import Activity, Post, PostComment, PostInteraction, Story, StoryV
 from django.db.models import F
 
 from ..media_refs import MediaRefsMixin
-from ..services import feed_service, media_previews
+from ..services import comment_filter, feed_service, media_previews
 from ..services.bondmaker_badges import badge_keys_for
 
 
@@ -127,6 +127,13 @@ class PostCommentCreateSerializer(PreviewsMixin, serializers.ModelSerializer):
             "created_at",
         ]
         read_only_fields = ["author", "likes_count", "is_edited", "created_at"]
+
+    def validate(self, attrs):
+        # Runs on new comments and edits. `reason` lets the app show its own language.
+        reason = comment_filter.check(attrs.get("content", ""))
+        if reason:
+            raise serializers.ValidationError({"content": [comment_filter.MESSAGES[reason]], "reason": [reason]})
+        return attrs
 
     def get_author_card(self, obj):
         return _author_card(obj.author, self.previews(obj), self.author_badges(obj))

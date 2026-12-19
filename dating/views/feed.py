@@ -186,7 +186,8 @@ class PostViewSet(viewsets.ModelViewSet):
 )
 @extend_schema(tags=["PostComment"])
 class PostCommentViewSet(viewsets.ModelViewSet):
-    """Comments on a post I may see. Oldest first, paged.
+    """Comments on a post I may see, paged. ?sort=top (most liked), new (newest
+    first) or all (oldest first, the default).
 
     Writers edit their own; writers and the post's author can delete.
     """
@@ -210,8 +211,14 @@ class PostCommentViewSet(viewsets.ModelViewSet):
             PostComment.objects.filter(post=self._post(), is_active=True)
             .select_related("author__verification_status")
             .annotate(liked=Exists(CommentInteraction.objects.filter(comment=OuterRef("pk"), user=user)))
-            .order_by("created_at", "id")
+            .order_by(*self.COMMENT_ORDER.get(self.request.query_params.get("sort"), ("created_at", "id")))
         )
+
+    # Sorted here, not on the phone, so every page follows the same order
+    COMMENT_ORDER = {
+        "top": ("-likes_count", "created_at", "id"),
+        "new": ("-created_at", "-id"),
+    }
 
     def perform_create(self, serializer):
         post = self._post()
