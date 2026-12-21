@@ -259,7 +259,7 @@ class UserInteractionView(generics.CreateAPIView):
     """
     Records a swipe or another interaction with a profile.
 
-    LIKE: holds 1 coin and opens a match request with the bondmaker the
+    LIKE: holds LIKE_COST coins and opens a match request with the bondmaker the
     person is visible under.
     PASS / DISLIKE: remembered, so the profile leaves the deck.
     BLOCK / REPORT: relationship marked blocked (report also filed).

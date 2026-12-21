@@ -7,7 +7,7 @@ from .users import User
 class SubscriptionPlan(models.Model):
     """A store subscription product (Pro or Prime, monthly or 3 months).
 
-    Sold only through the App Store / Google Play via RevenueCat; the store
+    Sold only through the App Store / Google Play (verified by this server); the store
     product IDs link a purchase to the plan. Feature flags decide what the
     plan unlocks (see dating/services/subscription_service.py).
     """
@@ -67,7 +67,8 @@ class SubscriptionPlan(models.Model):
 
 
 class UserSubscription(models.Model):
-    """One store subscription for a user, kept in sync by RevenueCat webhooks.
+    """One store subscription for a user, kept in sync with the store
+    (purchase verification and store notifications re-read its state).
 
     A row is identified by (store, original_transaction_id), which stays the
     same across renewals, so each renewal updates the row instead of adding one.
@@ -97,9 +98,6 @@ class UserSubscription(models.Model):
     transaction_id = models.CharField(max_length=255, blank=True, null=True)
     store = models.CharField(max_length=20, blank=True, default="")
     original_transaction_id = models.CharField(max_length=255, null=True, blank=True)
-    # Event time (ms) of the last webhook applied, so out-of-order deliveries
-    # never overwrite newer state.
-    last_event_ms = models.BigIntegerField(default=0)
     # Set while the store can't charge the renewal (access continues in grace).
     billing_issue_at = models.DateTimeField(null=True, blank=True)
 

@@ -207,6 +207,7 @@ REST_FRAMEWORK = {
         "suggest_write": "60/min",
         "report_write": "20/hour",
         "post_views": "60/min",
+        "iap_verify": "60/min",
     },
 }
 
@@ -330,6 +331,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "dating.tasks.purge_deleted_accounts",
         "schedule": crontab(minute=45),
     },
+    "sweep-google-voided-purchases-daily": {
+        "task": "dating.tasks.sweep_google_voided_purchases",
+        "schedule": crontab(hour=3, minute=40),
+    },
 }
 
 
@@ -376,15 +381,39 @@ DEFAULT_MAX_DISTANCE = 50  # kilometers
 LOCATION_UPDATE_FREQUENCY = "manual"  # manual, hourly, daily, realtime
 LOCATION_HISTORY_RETENTION_DAYS = 30
 
-# In-app purchases (RevenueCat)
-# Shared secret RevenueCat sends in the webhook Authorization header. Set the
-# same value in RevenueCat > Integrations > Webhooks. Empty = webhook refuses.
-REVENUECAT_WEBHOOK_AUTH = config("REVENUECAT_WEBHOOK_AUTH", default="")
-# Server-side REST key and project, for subscriber lookups (rebuild phase 2).
-REVENUECAT_SECRET_KEY = config("REVENUECAT_SECRET_KEY", default="")
-REVENUECAT_PROJECT_ID = config("REVENUECAT_PROJECT_ID", default="")
-# Sandbox (TestFlight / test track) purchases only credit coins where allowed.
-REVENUECAT_ALLOW_SANDBOX = config("REVENUECAT_ALLOW_SANDBOX", default=DEBUG, cast=bool)
+# In-app purchases: App Store and Google Play, verified by this server.
+# Nothing here is ever sent to the app. See docs/IN_APP_PURCHASES.md.
+#
+# Sandbox (TestFlight, App Review, Play license testers) purchases are only
+# accepted where this is true. App Review buys in the sandbox against the
+# production server, so production needs it true until launch review is done.
+IAP_ALLOW_SANDBOX = config("IAP_ALLOW_SANDBOX", default=DEBUG, cast=bool)
+# Store commission used for net revenue reporting (0.15 = small business rate).
+IAP_STORE_FEE_RATE = config("IAP_STORE_FEE_RATE", default="0.15")
+
+# Apple: App Store Connect > Users and Access > Integrations > In-App Purchase.
+APPLE_BUNDLE_ID = config("APPLE_BUNDLE_ID", default="com.bondah.match")
+# The app's numeric Apple ID (App Store Connect > App Information). Required
+# to verify production-signed data.
+APPLE_APP_APPLE_ID = config("APPLE_APP_APPLE_ID", default="")
+APPLE_IAP_KEY_ID = config("APPLE_IAP_KEY_ID", default="")
+APPLE_IAP_ISSUER_ID = config("APPLE_IAP_ISSUER_ID", default="")
+# The .p8 key: its PEM text, or a path to the file.
+APPLE_IAP_PRIVATE_KEY = config("APPLE_IAP_PRIVATE_KEY", default="")
+APPLE_IAP_PRIVATE_KEY_PATH = config("APPLE_IAP_PRIVATE_KEY_PATH", default="")
+# OCSP revocation checks on Apple's signing certificates.
+APPLE_IAP_ONLINE_CHECKS = config("APPLE_IAP_ONLINE_CHECKS", default=True, cast=bool)
+
+# Google Play: a service account with "View financial data" and "Manage
+# orders and subscriptions" on the app in Play Console.
+GOOGLE_PLAY_PACKAGE_NAME = config("GOOGLE_PLAY_PACKAGE_NAME", default="com.bondah.match")
+GOOGLE_PLAY_SERVICE_ACCOUNT_JSON = config("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON", default="")
+GOOGLE_PLAY_SERVICE_ACCOUNT_PATH = config("GOOGLE_PLAY_SERVICE_ACCOUNT_PATH", default="")
+# Real-time developer notifications arrive as Pub/Sub pushes signed with an
+# OIDC token. The audience set on the push subscription, and the service
+# account it signs as. Both empty = the endpoint refuses every message.
+GOOGLE_RTDN_AUDIENCE = config("GOOGLE_RTDN_AUDIENCE", default="")
+GOOGLE_RTDN_SERVICE_ACCOUNT = config("GOOGLE_RTDN_SERVICE_ACCOUNT", default="")
 
 
 # --------------------------------------------------------------------------

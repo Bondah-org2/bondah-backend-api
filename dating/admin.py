@@ -1570,17 +1570,36 @@ class PlatformSettingsAdmin(admin.ModelAdmin):
         return False
 
 
-from .models import RevenueCatEvent  # noqa: E402
+from .models import StoreNotification, StorePurchase  # noqa: E402
 
 
-@admin.register(RevenueCatEvent)
-class RevenueCatEventAdmin(admin.ModelAdmin):
-    """Read-only audit of store events. Reprocess failed ones from the admin app."""
+@admin.register(StoreNotification)
+class StoreNotificationAdmin(admin.ModelAdmin):
+    """Read-only audit of store notifications. Reprocess failed ones from the admin app."""
 
-    list_display = ("event_id", "event_type", "app_user_id", "environment", "status", "received_at")
-    list_filter = ("status", "event_type", "environment")
-    search_fields = ("event_id", "app_user_id")
+    list_display = ("notification_id", "store", "notification_type", "subtype", "environment", "status", "received_at")
+    list_filter = ("store", "status", "notification_type", "environment")
+    search_fields = ("notification_id", "user__email")
     ordering = ("-received_at",)
+    raw_id_fields = ("user",)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(StorePurchase)
+class StorePurchaseAdmin(admin.ModelAdmin):
+    """Read-only audit of every store transaction the server verified."""
+
+    list_display = ("id", "store", "kind", "product_id", "transaction_id", "user", "coins", "status", "refund_status", "environment", "created_at")
+    list_filter = ("store", "kind", "status", "refund_status", "environment")
+    search_fields = ("transaction_id", "original_transaction_id", "user__email")
+    ordering = ("-created_at",)
+    raw_id_fields = ("user", "submitted_by", "ledger_transaction", "package", "plan")
+    exclude = ("purchase_token",)
 
     def has_add_permission(self, request):
         return False

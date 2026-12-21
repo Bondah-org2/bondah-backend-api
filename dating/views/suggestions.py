@@ -176,7 +176,7 @@ class _SuggestionAction(APIView):
 
 @extend_schema(tags=["Suggestions"], request=None, responses=SuggestedMatchSerializer)
 class LikeSuggestionView(_SuggestionAction):
-    """Becomes a normal like: 1 coin is held and the suggested person's bondmaker decides."""
+    """Becomes a normal like: LIKE_COST coins are held and the suggested person's bondmaker decides."""
 
     def act(self, request, pk):
         return suggestion_service.like_suggestion(client=request.user, suggestion_id=pk)

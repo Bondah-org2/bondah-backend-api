@@ -5,6 +5,7 @@ from .media_views import (
 )
 from django.urls import path, include
 from .views import withdrawals as withdrawal_views
+from .views import iap as iap_views
 from .views.bondmakers import (
     BondmakerByUsernameView,
     BondmakerLiveProfilesView,
@@ -207,16 +208,15 @@ from .views import (
     GlobalPublicUsersListView,
     PrivateUsersForBondmakerListView,
     MatchRequestCreateView,
-    RevenueCatWebhookView,
     AdminClearWalletFlagView,
     AdminFlaggedWalletListView,
     AdminPlatformSettingsView,
     AdminGiftCategoryListView,
     AdminGiftDetailView,
     AdminGiftListCreateView,
-    AdminRevenueCatEventDetailView,
-    AdminRevenueCatEventListView,
-    AdminRevenueCatEventReprocessView,
+    AdminStoreEventDetailView,
+    AdminStoreEventListView,
+    AdminStoreEventReprocessView,
     AdminSubscriptionListView,
     UndoSwipeView,
     BondmakerMatchActionView,
@@ -446,9 +446,9 @@ urlpatterns = [
     # Coin and store finance (Bondah-Admin-System > Finance)
     path("admin/finance/wallets/flagged/", AdminFlaggedWalletListView.as_view(), name="admin-flagged-wallets"),
     path("admin/finance/wallets/<int:user_id>/clear-flag/", AdminClearWalletFlagView.as_view(), name="admin-clear-wallet-flag"),
-    path("admin/finance/store-events/", AdminRevenueCatEventListView.as_view(), name="admin-store-events"),
-    path("admin/finance/store-events/<int:pk>/", AdminRevenueCatEventDetailView.as_view(), name="admin-store-event-detail"),
-    path("admin/finance/store-events/<int:pk>/reprocess/", AdminRevenueCatEventReprocessView.as_view(), name="admin-store-event-reprocess"),
+    path("admin/finance/store-events/", AdminStoreEventListView.as_view(), name="admin-store-events"),
+    path("admin/finance/store-events/<int:pk>/", AdminStoreEventDetailView.as_view(), name="admin-store-event-detail"),
+    path("admin/finance/store-events/<int:pk>/reprocess/", AdminStoreEventReprocessView.as_view(), name="admin-store-event-reprocess"),
     path("admin/settings/platform/", AdminPlatformSettingsView.as_view(), name="admin-platform-settings"),
     path("admin/gifts/", AdminGiftListCreateView.as_view(), name="admin-gifts"),
     path("admin/gifts/categories/", AdminGiftCategoryListView.as_view(), name="admin-gift-categories"),
@@ -837,7 +837,7 @@ urlpatterns = [
     ),
     # payments/process/, payments/webhooks/ and payments/refund/ were a payment
     # simulator that granted subscriptions without charging. Removed; store
-    # purchases arrive through RevenueCat webhooks (rebuild phases 1 and 2).
+    # purchases are verified with Apple / Google by the iap/ endpoints.
 
 
 
@@ -1034,8 +1034,13 @@ urlpatterns = [
     # ---------------------------------------------------------------------
     #   Purchase coins
     # ---------------------------------------------------------------------
-    # Coins are bought through RevenueCat in the app; the store notifies us here.
-    path("webhooks/revenuecat/", RevenueCatWebhookView.as_view(), name="revenuecat-webhook"),
+    # In-app purchases (App Store + Google Play, verified by this server)
+    path("iap/config/", iap_views.StoreConfigView.as_view(), name="iap-config"),
+    path("iap/purchases/", iap_views.PurchaseHistoryView.as_view(), name="iap-purchases"),
+    path("iap/purchases/verify/", iap_views.VerifyPurchaseView.as_view(), name="iap-verify"),
+    path("iap/purchases/sync/", iap_views.SyncPurchasesView.as_view(), name="iap-sync"),
+    path("webhooks/apple/", iap_views.AppleNotificationView.as_view(), name="apple-notifications"),
+    path("webhooks/google/", iap_views.GoogleNotificationView.as_view(), name="google-notifications"),
     path("wallet/send-gift/", SendGiftView.as_view(), name="send-gift"),
     path("wallet/convert-gift/", ConvertGiftView.as_view(), name="convert-gift"),
     path("wallet/gifts/redeemable/", RedeemableGiftsView.as_view(), name="redeemable-gifts"),

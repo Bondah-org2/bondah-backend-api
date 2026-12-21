@@ -1,6 +1,6 @@
 # Coins and store purchases
 
-How BondCoins move, how they are bought, and how to set up RevenueCat.
+How BondCoins move and how they are bought. Store setup and verification: [IN_APP_PURCHASES.md](IN_APP_PURCHASES.md).
 
 ## The ledger
 
@@ -23,7 +23,7 @@ Every balance change goes through `dating/services/wallet_service.py`. Nothing e
 
 | Action | Hold | Accepted | Rejected or no answer in 7 days |
 |---|---|---|---|
-| Like (match request) | 1 coin, server-set | Paid to the bondmaker | Refunded |
+| Like (match request) | 5 coins (`LIKE_COST`), server-set | Paid to the bondmaker | Refunded |
 | Private visibility | 10 coins | Paid to the bondmaker, visible 30 days | Refunded |
 | Public visibility | Free | Visible 30 days | Nothing to refund |
 
@@ -33,51 +33,14 @@ Bondmaker earnings (`total_earnings`) only count `match_request_earning`, `priva
 
 ## Buying coins
 
-The app buys through RevenueCat. The backend credits coins only when RevenueCat's webhook says the purchase went through:
+The app buys with `expo-iap` and the server verifies every transaction with Apple / Google before crediting (see [IN_APP_PURCHASES.md](IN_APP_PURCHASES.md)):
 
-1. The app signs RevenueCat in with the backend user ID as the app user ID.
-2. The user buys `bondah_coins_<amount>` in the store sheet.
-3. RevenueCat calls `POST /api/v1/webhooks/revenuecat/`. The event is stored in `RevenueCatEvent` (unique by event ID) and applied in Celery.
-4. The coin amount comes from our `BondcoinPackage` catalog, never from the payload. The ledger key `purchase:<store>:<store transaction id>` makes each store transaction count once.
-5. The app polls the ledger until the purchase appears, then shows the new balance.
+1. The user buys `bondah_coins_<amount>` in the store sheet; the purchase carries the user's store account token.
+2. The app sends the transaction to `POST /api/v1/iap/purchases/verify/`. The server fetches it from the store, checks it and credits it once.
+3. The coin amount comes from our `BondcoinPackage` catalog, never from the app. The ledger key `purchase:<store>:<store transaction id>` makes each store transaction count once.
+4. The app finishes (consumes) the store transaction only when the server says `finish: true`; unfinished ones are re-sent at launch and on return to the app.
 
-A failed event (unknown product, unknown user) is kept with its error. Fix the cause, then press **Retry** in the admin app under **Finance > Store events**.
-
-## RevenueCat setup checklist
-
-**Products** (same IDs in App Store Connect, Google Play and RevenueCat; consumables / in-app products):
-
-| Product ID | Coins | Reference price |
-|---|---|---|
-| `bondah_coins_10` | 10 | $0.89 |
-| `bondah_coins_30` | 30 | $2.67 |
-| `bondah_coins_50` | 50 | $4.45 |
-| `bondah_coins_100` | 100 | $8.90 |
-| `bondah_coins_300` | 300 | $26.70 |
-| `bondah_coins_500` | 500 | $44.50 |
-| `bondah_coins_800` | 800 | $71.20 |
-| `bondah_coins_1200` | 1200 | $106.80 |
-| `bondah_coins_2000` | 2000 | $178.00 |
-
-Store prices snap to each store's price tiers; the app always shows the store's localized price. Migration `0068_seed_coin_packages` creates this catalog.
-
-**Apps in RevenueCat**: Play Store app `com.bondah.match` (service account JSON uploaded, Google developer notifications on) and App Store app `com.bondah.match` (In-App Purchase key uploaded).
-
-**Webhook** (RevenueCat > Integrations > Webhooks):
-
-- URL: `https://<api host>/api/v1/webhooks/revenuecat/`
-- Authorization header: the value of `REVENUECAT_WEBHOOK_AUTH`. Generate one with `python -c "import secrets;print(secrets.token_urlsafe(48))"`.
-
-**Server environment**:
-
-| Variable | Value |
-|---|---|
-| `REVENUECAT_WEBHOOK_AUTH` | The shared webhook secret. If empty, the webhook answers 503. |
-| `REVENUECAT_SECRET_KEY` | Secret API key (`sk_...`). Server only. Used from rebuild phase 2. |
-| `REVENUECAT_PROJECT_ID` | RevenueCat project ID. |
-| `REVENUECAT_ALLOW_SANDBOX` | `true` only on dev/staging. In production, sandbox purchases are stored and ignored. |
-
-**App** (`app.json` > `expo.extra.revenuecat`): `androidApiKey` (`goog_...`) and `iosApiKey` (`appl_...`). These are public keys. Changing native modules means a new development build; the RevenueCat SDK does not work in Expo Go.
+Packages: 5, 10, 20, 30, 50 and 100 coins at $3 a coin (migration `0099_coin_packages_three_dollars`).
 
 ## Subscriptions (Pro and Prime)
 
@@ -88,7 +51,7 @@ Store prices snap to each store's price tiers; the app always shows the store's 
 | `bondah_prime_monthly` | Prime | 1 month | $19.99 |
 | `bondah_prime_3month` | Prime | 3 months | $49.99 |
 
-Create them as auto-renewing subscriptions in both stores (same IDs; on Google Play use one subscription per ID with a single base plan, `p1m` or `p3m`; RevenueCat then reports `bondah_pro_monthly:p1m` and the backend ignores the suffix) and add them to the RevenueCat offering. Migration `0071_seed_subscription_plans` creates the plans and ends any subscription without a store transaction (those were created through the old open API without paying).
+Create them as auto-renewing subscriptions in both stores (same IDs; on Google Play one subscription per ID with a single base plan, `p1m` or `p3m`; on the App Store all four in one subscription group). Migration `0071_seed_subscription_plans` creates the plans and ends any subscription without a store transaction (those were created through the old open API without paying).
 
 | | Free | Pro | Prime |
 |---|---|---|---|
@@ -102,7 +65,7 @@ Bondmakers always see read receipts.
 How it works:
 
 - `dating/services/subscription_service.py` computes a user's entitlements from their active `UserSubscription` rows (cached for up to 60 seconds, never past the expiry) and is the only place features are decided.
-- RevenueCat lifecycle events (purchase, renewal, cancellation, refund, expiration, billing issue with grace, transfer) update one `UserSubscription` per store subscription (`store` + `original_transaction_id`). Events older than the last one applied are ignored.
+- Purchases, App Store Server Notifications and Google Play notifications (renewal, cancellation, refund, expiration, billing issue with grace) update one `UserSubscription` per store subscription (`store` + `original_transaction_id`). Each update re-reads the subscription's current state from the store, so notifications arriving out of order cannot roll it back.
 - The daily limit is counted in `DailySwipeCount` per user and local day. The app sends `X-Timezone`; the limit resets at the user's midnight. Over the limit, `users/interact/` answers 429 with `code: "swipe_limit"` and `resets_at`.
 - Endpoints: `GET subscriptions/plans/`, `GET subscriptions/current/` (entitlements), `GET swipes/quota/`, `POST users/interact/undo/` (Pro and Prime).
 
@@ -113,5 +76,5 @@ The admin app (Bondah-Admin-System) has:
 - **Finance > Subscriptions** (`withdrawals` permission): active, billing-issue and ended subscriptions by plan.
 - **Overview**: active Pro and Prime counts, billing issues and net store revenue.
 - **Finance > Flagged wallets** (`withdrawals` permission): repeated refunders and coin debt, with "Reviewed" to clear the flag.
-- **Finance > Store events** (`withdrawals` permission): every RevenueCat event, its payload, and Retry for failed ones.
+- **Finance > Store events** (`withdrawals` permission): every App Store / Google Play notification, its payload, and Retry for failed ones.
 - **Settings** (principal admin only): the gift conversion rate.

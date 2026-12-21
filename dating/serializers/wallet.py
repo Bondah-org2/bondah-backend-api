@@ -22,7 +22,7 @@ class BondcoinPackageSerializer(serializers.ModelSerializer):
             "price_usd",
             "is_popular",
             "is_active",
-            # Store product IDs, so the app can match RevenueCat products.
+            # Store product IDs, so the app can ask the store for its price.
             "apple_product_id",
             "google_product_id",
         ]

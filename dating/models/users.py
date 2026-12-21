@@ -1335,7 +1335,7 @@ class SuggestedMatch(models.Model):
 
     pending -> the client hasn't decided
     liked   -> the client liked it: a normal match request (match_request) went
-               to the suggested person's bondmaker, holding 1 coin until that
+               to the suggested person's bondmaker, holding LIKE_COST coins until that
                bondmaker decides; its status is the outcome
     passed  -> the client said no
     """

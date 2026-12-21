@@ -30,6 +30,7 @@ from dating.models import (
     Wallet,
 )
 from dating.services import match_service, wallet_service
+from dating.services.match_service import LIKE_COST
 
 User = get_user_model()
 
@@ -72,6 +73,9 @@ def visible(owner, bondmaker, kind="public", days=10):
     )
 
 
+START = LIKE_COST * 2  # the client starts with two likes' worth of coins
+
+
 @override_settings(**TEST_OVERRIDES)
 class SuggestionFixture(APITestCase):
     def setUp(self):
@@ -83,7 +87,7 @@ class SuggestionFixture(APITestCase):
         self.seeker = make_user("seeker@example.com", "Ama", gender="female", date_of_birth=born(26))
         visible(self.client_user, self.bondmaker, "private")
         visible(self.seeker, self.other_bm, "public")
-        wallet_service.credit(self.client_user, 5, kind="purchase", idempotency_key="seed-client")
+        wallet_service.credit(self.client_user, START, kind="purchase", idempotency_key="seed-client")
 
     def as_user(self, user):
         self.client.force_authenticate(user=user)
@@ -242,7 +246,7 @@ class ClientDecisionTests(SuggestionFixture):
         with patch(NOTIFY):
             return self.act(self.client_user, "like-suggestion", suggestion)
 
-    def test_like_locks_one_coin_and_asks_the_suggested_persons_bondmaker(self):
+    def test_like_locks_like_cost_and_asks_the_suggested_persons_bondmaker(self):
         suggestion = self.suggestion()
         with patch(NOTIFY) as notify, self.captureOnCommitCallbacks(execute=True):
             response = self.act(self.client_user, "like-suggestion", suggestion)
@@ -251,7 +255,7 @@ class ClientDecisionTests(SuggestionFixture):
         self.assertEqual(response.data["status"], "liked")
         self.assertEqual(response.data["request"]["status"], "pending")
         self.assertEqual(response.data["request"]["bondmaker"]["id"], self.other_bm.id)
-        self.assertEqual((balance(self.client_user), locked(self.client_user)), (4, 1))
+        self.assertEqual((balance(self.client_user), locked(self.client_user)), (START - LIKE_COST, LIKE_COST))
         # Neither bondmaker is paid yet.
         self.assertEqual(balance(self.other_bm), 0)
         self.assertEqual(balance(self.bondmaker), 0)
@@ -259,7 +263,7 @@ class ClientDecisionTests(SuggestionFixture):
 
         again = self.act(self.client_user, "like-suggestion", suggestion)
         self.assertEqual(again.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(locked(self.client_user), 1)
+        self.assertEqual(locked(self.client_user), LIKE_COST)
 
     def test_accept_pays_the_suggested_persons_bondmaker_and_opens_the_chat(self):
         suggestion = self.suggestion()
@@ -269,8 +273,8 @@ class ClientDecisionTests(SuggestionFixture):
         with patch("dating.services.match_service.notify_user"):
             coins, chat_id = match_service.accept_match_request(suggestion.match_request_id)
 
-        self.assertEqual((balance(self.client_user), locked(self.client_user)), (4, 0))
-        self.assertEqual(balance(self.other_bm), 1)
+        self.assertEqual((balance(self.client_user), locked(self.client_user)), (START - LIKE_COST, 0))
+        self.assertEqual(balance(self.other_bm), LIKE_COST)
         self.assertEqual(balance(self.bondmaker), 0)
         chat = Chat.objects.get(pk=chat_id)
         self.assertEqual(
@@ -291,7 +295,7 @@ class ClientDecisionTests(SuggestionFixture):
         with patch("dating.services.match_service.notify_user"):
             match_service.reject_match_request(suggestion.match_request_id)
 
-        self.assertEqual((balance(self.client_user), locked(self.client_user)), (5, 0))
+        self.assertEqual((balance(self.client_user), locked(self.client_user)), (START, 0))
         self.assertEqual(balance(self.other_bm), 0)
 
     def test_no_decision_in_seven_days_returns_the_coin(self):
@@ -301,7 +305,7 @@ class ClientDecisionTests(SuggestionFixture):
             created_at=timezone.now() - match_service.REQUEST_TTL - timedelta(minutes=1)
         )
         self.assertEqual(match_service.expire_stale_match_requests(), 1)
-        self.assertEqual((balance(self.client_user), locked(self.client_user)), (5, 0))
+        self.assertEqual((balance(self.client_user), locked(self.client_user)), (START, 0))
 
     def test_goes_to_the_suggesting_bondmaker_when_the_person_is_their_client_too(self):
         visible(self.seeker, self.bondmaker, "private")
@@ -311,7 +315,7 @@ class ClientDecisionTests(SuggestionFixture):
 
     def test_like_without_coins_changes_nothing(self):
         suggestion = self.suggestion()
-        wallet_service.debit(self.client_user, 5, kind="test", idempotency_key="drain")
+        wallet_service.debit(self.client_user, START, kind="test", idempotency_key="drain")
 
         response = self.like(suggestion)
 
@@ -330,7 +334,7 @@ class ClientDecisionTests(SuggestionFixture):
         suggestion = self.suggestion()
         response = self.act(self.client_user, "pass-suggestion", suggestion)
         self.assertEqual(response.data["status"], "passed")
-        self.assertEqual(balance(self.client_user), 5)
+        self.assertEqual(balance(self.client_user), START)
 
         self.as_user(self.client_user)
         self.assertEqual(self.client.get(reverse("suggested-match")).data["results"], [])

@@ -76,7 +76,7 @@ class SeekerPublicProfileTests(APITestCase):
         self.assertEqual(self._standing(self.suggested), (False, None, None))
 
     def test_request_status_follows_the_like(self):
-        wallet_service.credit(self.viewer, 1, kind="test_credit", idempotency_key="test:like")
+        wallet_service.credit(self.viewer, match_service.LIKE_COST, kind="test_credit", idempotency_key="test:like")
         liked = self.client.post(
             reverse("user-interaction"), {"target_user": self.public.id, "interaction_type": "like"}, format="json"
         )
@@ -94,7 +94,7 @@ class SeekerPublicProfileTests(APITestCase):
         self.assertEqual(self._standing(self.viewer)[1], "matched")
 
     def test_a_declined_like_can_be_sent_again(self):
-        wallet_service.credit(self.viewer, 1, kind="test_credit", idempotency_key="test:like")
+        wallet_service.credit(self.viewer, match_service.LIKE_COST, kind="test_credit", idempotency_key="test:like")
         match_service.create_match_request(
             requester=self.viewer, bondmaker=self.bondmaker, target_user=self.public, coins=1
         )

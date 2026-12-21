@@ -478,12 +478,55 @@ def cleanup_stale_media_uploads():
 
 
 
-@shared_task
-def process_revenuecat_event(event_pk):
-    """Apply one stored RevenueCat webhook event to the coin ledger."""
-    from .services.revenuecat import process_stored_event
+# Store outages are retried with backoff; anything else is recorded on the row.
+def _store_unavailable():
+    from .services.iap.types import StoreUnavailable
 
-    process_stored_event(event_pk)
+    return StoreUnavailable
+
+
+@shared_task(bind=True, max_retries=8)
+def process_store_notification(self, notification_pk):
+    """Apply one stored App Store / Google Play notification."""
+    from .services.iap.notifications import process
+
+    try:
+        process(notification_pk)
+    except _store_unavailable() as exc:
+        raise self.retry(exc=exc, countdown=min(3600, 60 * 2 ** self.request.retries))
+
+
+@shared_task(bind=True, max_retries=8)
+def consume_google_purchase(self, store_purchase_pk):
+    """Consume a credited Google coin purchase so it can't be auto-refunded."""
+    from .services.iap.purchases import consume
+
+    try:
+        consume(store_purchase_pk)
+    except _store_unavailable() as exc:
+        raise self.retry(exc=exc, countdown=min(3600, 60 * 2 ** self.request.retries))
+
+
+@shared_task(bind=True, max_retries=8)
+def acknowledge_google_subscription(self, product_id, purchase_token):
+    """Acknowledge a Google subscription within Google's 3-day window."""
+    from .services.iap import google
+    from .services.iap.types import VerificationFailed
+
+    try:
+        google.acknowledge_subscription(product_id, purchase_token)
+    except VerificationFailed:
+        pass  # already acknowledged or gone
+    except _store_unavailable() as exc:
+        raise self.retry(exc=exc, countdown=min(3600, 60 * 2 ** self.request.retries))
+
+
+@shared_task
+def sweep_google_voided_purchases():
+    """Daily backstop: apply Google refunds a missed notification would have reported."""
+    from .services.iap.notifications import sweep_google_voided
+
+    return f"applied {sweep_google_voided()} voided purchases"
 
 
 @shared_task

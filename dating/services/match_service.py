@@ -24,7 +24,7 @@ from ..location_utils import calculate_match_score
 from . import bondmaker_activity, chat_service, wallet_service
 
 REQUEST_TTL = timedelta(days=7)
-LIKE_COST = 1  # coins held per like, paid to the bondmaker on accept
+LIKE_COST = 5  # coins held per like ($15 at $3 a coin), paid to the bondmaker on accept
 
 
 def is_visible_under(target_user, bondmaker) -> bool:

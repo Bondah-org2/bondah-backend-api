@@ -1,7 +1,7 @@
 """Admin panel (Bondah-Admin-System) endpoints for coin and store finance.
 
 - Wallets flagged for repeated store refunds or carrying coin debt.
-- RevenueCat webhook events, with a reprocess action for failed ones.
+- App Store / Google Play notifications, with a reprocess action for failed ones.
 - Platform settings (admin-set business numbers).
 """
 
@@ -14,10 +14,10 @@ from rest_framework import generics, serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ..models import PlatformSettings, RevenueCatEvent, UserSubscription, Wallet
+from ..models import PlatformSettings, StoreNotification, UserSubscription, Wallet
 from ..pagination import BondmakerPagination
 from ..permissions import CanViewWithdrawals, IsPrincipalAdmin
-from ..tasks import process_revenuecat_event
+from ..tasks import process_store_notification
 
 
 # ---------------------------------------------------------------- serializers
@@ -45,11 +45,18 @@ class AdminFlaggedWalletSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class AdminRevenueCatEventSerializer(serializers.ModelSerializer):
+class AdminStoreEventSerializer(serializers.ModelSerializer):
+    """Store notifications, in the field names the admin app already uses."""
+
+    event_id = serializers.CharField(source="notification_id", read_only=True)
+    event_type = serializers.SerializerMethodField()
+    app_user_id = serializers.SerializerMethodField()
+
     class Meta:
-        model = RevenueCatEvent
+        model = StoreNotification
         fields = [
             "id",
+            "store",
             "event_id",
             "event_type",
             "app_user_id",
@@ -61,11 +68,23 @@ class AdminRevenueCatEventSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    def get_event_type(self, obj):
+        return f"{obj.notification_type}:{obj.subtype}" if obj.subtype else obj.notification_type
 
-class AdminRevenueCatEventDetailSerializer(AdminRevenueCatEventSerializer):
-    class Meta(AdminRevenueCatEventSerializer.Meta):
-        fields = AdminRevenueCatEventSerializer.Meta.fields + ["payload"]
+    def get_app_user_id(self, obj):
+        return str(obj.user_id) if obj.user_id else ""
+
+
+class AdminStoreEventDetailSerializer(AdminStoreEventSerializer):
+    payload = serializers.SerializerMethodField()
+
+    class Meta(AdminStoreEventSerializer.Meta):
+        fields = AdminStoreEventSerializer.Meta.fields + ["payload"]
         read_only_fields = fields
+
+    def get_payload(self, obj):
+        # Signed blobs are long and opaque; admins see the decoded parts.
+        return {k: v for k, v in (obj.payload or {}).items() if k not in ("signedPayload", "signedTransactionInfo")}
 
 
 class AdminSubscriptionSerializer(serializers.ModelSerializer):
@@ -154,40 +173,43 @@ class AdminClearWalletFlagView(APIView):
 
 
 @extend_schema(tags=["Admin Finance"])
-class AdminRevenueCatEventListView(generics.ListAPIView):
-    """Store events received from RevenueCat. Filter with ?status=failed."""
+class AdminStoreEventListView(generics.ListAPIView):
+    """Notifications from the App Store and Google Play. Filter with ?status=failed."""
 
     permission_classes = [CanViewWithdrawals]
-    serializer_class = AdminRevenueCatEventSerializer
+    serializer_class = AdminStoreEventSerializer
     pagination_class = BondmakerPagination
 
     def get_queryset(self):
-        qs = RevenueCatEvent.objects.defer("payload").order_by("-received_at")
+        qs = StoreNotification.objects.defer("payload").order_by("-received_at")
         event_status = self.request.query_params.get("status")
         if event_status:
             qs = qs.filter(status=event_status)
         search = self.request.query_params.get("search", "").strip()
         if search:
-            qs = qs.filter(Q(app_user_id=search) | Q(event_id=search) | Q(event_type__iexact=search))
+            q = Q(notification_id=search) | Q(notification_type__iexact=search)
+            if search.isdigit():
+                q |= Q(user_id=int(search))
+            qs = qs.filter(q)
         return qs
 
 
 @extend_schema(tags=["Admin Finance"])
-class AdminRevenueCatEventDetailView(generics.RetrieveAPIView):
+class AdminStoreEventDetailView(generics.RetrieveAPIView):
     permission_classes = [CanViewWithdrawals]
-    serializer_class = AdminRevenueCatEventDetailSerializer
-    queryset = RevenueCatEvent.objects.all()
+    serializer_class = AdminStoreEventDetailSerializer
+    queryset = StoreNotification.objects.all()
 
 
 @extend_schema(tags=["Admin Finance"])
-class AdminRevenueCatEventReprocessView(APIView):
+class AdminStoreEventReprocessView(APIView):
     """Run a failed event again (e.g. after adding a missing coin package)."""
 
     permission_classes = [CanViewWithdrawals]
 
     def post(self, request, pk):
         with transaction.atomic():
-            row = get_object_or_404(RevenueCatEvent.objects.select_for_update(), pk=pk)
+            row = get_object_or_404(StoreNotification.objects.select_for_update(), pk=pk)
             if row.status != "failed":
                 return Response(
                     {"detail": "Only failed events can be reprocessed."},
@@ -196,7 +218,7 @@ class AdminRevenueCatEventReprocessView(APIView):
             row.status = "received"
             row.error = ""
             row.save(update_fields=["status", "error"])
-            transaction.on_commit(lambda: process_revenuecat_event.delay(row.pk))
+            transaction.on_commit(lambda: process_store_notification.delay(row.pk))
         return Response({"message": "Event queued for reprocessing."}, status=status.HTTP_202_ACCEPTED)
 
 

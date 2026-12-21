@@ -1,5 +1,5 @@
 """Subscriptions: what a user's plan unlocks, the free daily swipe limit,
-and applying store subscription events from RevenueCat.
+and saving the subscription state the App Store / Google Play report.
 
 Tiers (rebuild decisions):
 - free:  10 swipes a day (likes and passes), own country only.
@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import F, Q
+from django.db.models import F
 from django.utils import timezone
 
 from ..models import DailySwipeCount, SubscriptionPlan, UserSubscription
@@ -170,106 +170,71 @@ def consume_swipe(user, tz_name: str | None = None) -> None:
             consume_swipe(user, tz_name)
 
 
-# ---------------------------------------------------------------- store events
-
-STORES = {"APP_STORE": "apple", "MAC_APP_STORE": "apple", "PLAY_STORE": "google"}
-REFUND_REASON = "CUSTOMER_SUPPORT"
-
-ACTIVATING = {
-    "INITIAL_PURCHASE",
-    "RENEWAL",
-    "UNCANCELLATION",
-    "SUBSCRIPTION_EXTENDED",
-    "TEMPORARY_ENTITLEMENT_GRANT",
-}
+# ---------------------------------------------------------------- store state
 
 
-def plan_for_product(product_id: str) -> SubscriptionPlan | None:
-    # RevenueCat names Google subscriptions "<subscription id>:<base plan id>"
-    product_id = (product_id or "").split(":", 1)[0]
+def plan_for_product(store: str, product_id: str) -> SubscriptionPlan | None:
     if not product_id:
         return None
-    return SubscriptionPlan.objects.filter(
-        Q(apple_product_id=product_id) | Q(google_product_id=product_id)
-    ).first()
+    field = "apple_product_id" if store == "apple" else "google_product_id"
+    return SubscriptionPlan.objects.filter(**{field: product_id}).first()
 
 
-def _ms_to_dt(ms) -> datetime | None:
-    if not ms:
-        return None
-    return datetime.fromtimestamp(int(ms) / 1000, tz=dt_timezone.utc)
+def apply_store_state(user, plan: SubscriptionPlan, state) -> UserSubscription | None:
+    """Save a subscription's current state, as just read from the store.
 
-
-def apply_subscription_event(user, plan: SubscriptionPlan, event: dict) -> str:
-    """Apply one RevenueCat subscription event. Returns "processed" or "ignored"."""
-    event_type = event.get("type", "")
-    store = STORES.get(event.get("store", ""), (event.get("store") or "").lower())
-    original_tx = str(event.get("original_transaction_id") or event.get("transaction_id") or "")
-    if not original_tx:
-        raise ValueError("Subscription event has no transaction ID")
-    event_ms = int(event.get("event_timestamp_ms") or 0)
-    expires = _ms_to_dt(event.get("expiration_at_ms"))
+    `state` is an iap.types.SubscriptionState. Every call carries the whole
+    current state (never a delta), so repeated or out-of-order notifications
+    can't leave the row wrong: the last read wins and it is always fresh.
+    Returns the row, or None when there is nothing to record (an inactive
+    subscription we have never seen).
+    """
     now = timezone.now()
-
     with transaction.atomic():
         sub = (
             UserSubscription.objects.select_for_update()
-            .filter(store=store, original_transaction_id=original_tx)
+            .filter(store=state.store, original_transaction_id=state.original_transaction_id)
             .first()
         )
-        if sub is not None and event_ms and event_ms <= sub.last_event_ms:
-            return "ignored"  # an older event delivered late
-
         if sub is None:
-            if event_type not in ACTIVATING:
-                return "ignored"  # nothing to update yet
+            if not state.active:
+                return None
             sub = UserSubscription(
                 user=user,
-                plan=plan,
-                store=store,
-                original_transaction_id=original_tx,
-                payment_method=store,
-                end_date=expires or now,
+                store=state.store,
+                original_transaction_id=state.original_transaction_id,
+                payment_method=state.store,
+                end_date=state.expires_at or now,
             )
 
-        if event_type in ACTIVATING:
-            sub.user = user
-            sub.plan = plan
+        sub.plan = plan
+        sub.transaction_id = state.latest_transaction_id or sub.transaction_id
+        sub.auto_renew = state.auto_renew and state.active
+        if state.revoked:
+            sub.status = "cancelled"
+            sub.end_date = min(sub.end_date, now) if sub.pk else now
+            sub.auto_renew = False
+        elif state.active:
             sub.status = "active"
-            sub.end_date = expires or sub.end_date
-            sub.billing_issue_at = None
-            if event_type != "SUBSCRIPTION_EXTENDED":
-                sub.auto_renew = True
-            sub.transaction_id = str(event.get("transaction_id") or sub.transaction_id or "")
-        elif event_type == "CANCELLATION":
-            if event.get("cancel_reason") == REFUND_REASON:
-                sub.status = "cancelled"
-                sub.end_date = now
-            sub.auto_renew = False
-        elif event_type == "EXPIRATION":
-            sub.status = "expired"
-            sub.end_date = min(expires or now, now)
-            sub.auto_renew = False
-        elif event_type == "BILLING_ISSUE":
-            sub.billing_issue_at = now
-            grace_end = _ms_to_dt(event.get("grace_period_expiration_at_ms"))
-            if grace_end:
-                sub.end_date = grace_end
-        elif event_type == "SUBSCRIPTION_PAUSED":
-            sub.auto_renew = False
+            sub.end_date = state.expires_at or sub.end_date
         else:
-            return "ignored"  # PRODUCT_CHANGE etc.: the next RENEWAL carries the change
-
-        sub.last_event_ms = max(event_ms, sub.last_event_ms)
+            sub.status = "expired"
+            sub.end_date = min(state.expires_at or now, now)
+        if state.billing_issue:
+            sub.billing_issue_at = sub.billing_issue_at or now
+        else:
+            sub.billing_issue_at = None
         sub.save()
+
+        # Google upgrade / downgrade: the new purchase replaces the old token.
+        if state.replaces_original_transaction_id:
+            replaced = UserSubscription.objects.filter(
+                store=state.store, original_transaction_id=state.replaces_original_transaction_id
+            ).exclude(pk=sub.pk)
+            affected = list(replaced.values_list("user_id", flat=True))
+            replaced.update(status="expired", end_date=now, auto_renew=False)
+            for uid in affected:
+                transaction.on_commit(lambda uid=uid: invalidate(uid))
+
         transaction.on_commit(lambda: invalidate(sub.user_id))
-    return "processed"
-
-
-def transfer_subscriptions(from_user_ids: list[int], to_user) -> int:
-    """Move store subscriptions when RevenueCat transfers them to another account."""
-    with transaction.atomic():
-        moved = UserSubscription.objects.filter(user_id__in=from_user_ids).update(user=to_user)
-    for user_id in [*from_user_ids, to_user.id]:
-        transaction.on_commit(lambda uid=user_id: invalidate(uid))
-    return moved
+    return sub

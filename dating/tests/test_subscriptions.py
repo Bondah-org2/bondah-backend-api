@@ -1,10 +1,9 @@
 """
-Store subscriptions (rebuild phase 2): RevenueCat lifecycle events, what each
-tier unlocks, the free daily swipe limit, undo, the worldwide deck for
-Prime, and read receipts.
+Store subscriptions: applying the state the App Store / Google Play report,
+what each tier unlocks, the free daily swipe limit, undo, the worldwide deck
+for Prime, and read receipts. (Store verification itself: test_iap.py.)
 """
 
-import uuid
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
@@ -28,18 +27,19 @@ from dating.models import (
     Wallet,
 )
 from dating.services import chat_service, wallet_service
+from dating.services.iap import purchases
+from dating.services.iap.types import SubscriptionState
+from dating.services.match_service import LIKE_COST
 from dating.services.subscription_service import FREE_DAILY_SWIPES, entitlements_for
 
 User = get_user_model()
 
-SECRET = "sub-test-secret"
 TEST_OVERRIDES = dict(
     CELERY_TASK_ALWAYS_EAGER=True,
     CELERY_TASK_EAGER_PROPAGATES=True,
     CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
     PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"],
-    REVENUECAT_WEBHOOK_AUTH=SECRET,
-    REVENUECAT_ALLOW_SANDBOX=False,
+    IAP_ALLOW_SANDBOX=False,
 )
 
 
@@ -47,42 +47,35 @@ def make_user(email, name, **extra):
     return User.objects.create_user(email=email, password="Pass123!", name=name, **extra)
 
 
-def ms(dt):
-    return int(dt.timestamp() * 1000)
-
-
 class SubscriptionTestBase(APITestCase):
     def setUp(self):
         cache.clear()
         self.user = make_user("sub@example.com", "Subscriber", country="Ghana")
 
-    def event(self, event_type, product="bondah_pro_monthly", tx="orig-1", when=None, **extra):
-        when = when or timezone.now()
-        body = {
-            "event": {
-                "id": uuid.uuid4().hex,
-                "type": event_type,
-                "environment": "PRODUCTION",
-                "store": "APP_STORE",
-                "app_user_id": str(self.user.id),
-                "product_id": product,
-                "original_transaction_id": tx,
-                "transaction_id": f"{tx}-{uuid.uuid4().hex[:6]}",
-                "event_timestamp_ms": ms(when),
-                "expiration_at_ms": ms(when + timedelta(days=30)),
-                **extra,
-            }
-        }
+    def state(self, product="bondah_pro_monthly", tx="orig-1", *, store="apple", active=True,
+              days=30, auto_renew=True, billing_issue=False, revoked=False, replaces="", latest=None):
+        """Apply a store state exactly as purchase verification / notifications do."""
+        state = SubscriptionState(
+            store=store,
+            product_id=product,
+            original_transaction_id=tx,
+            latest_transaction_id=latest or f"{tx}-latest",
+            environment="production",
+            active=active,
+            expires_at=timezone.now() + timedelta(days=days),
+            auto_renew=auto_renew,
+            billing_issue=billing_issue,
+            revoked=revoked,
+            account_token=purchases.account_token_for(self.user),
+            replaces_original_transaction_id=replaces,
+        )
         with self.captureOnCommitCallbacks(execute=True):
-            response = self.client.post(
-                reverse("revenuecat-webhook"), body, format="json",
-                HTTP_AUTHORIZATION=f"Bearer {SECRET}",
-            )
-        self.assertEqual(response.status_code, 200)
-        return body["event"]
+            outcome = purchases.apply_subscription(state, None)
+        cache.clear()
+        return outcome
 
     def subscribe(self, tier="pro"):
-        self.event("INITIAL_PURCHASE", product=f"bondah_{tier}_monthly", tx=f"orig-{tier}")
+        self.state(product=f"bondah_{tier}_monthly", tx=f"orig-{tier}")
 
 
 @override_settings(**TEST_OVERRIDES)
@@ -109,11 +102,10 @@ class SubscriptionLifecycleTests(SubscriptionTestBase):
         self.assertTrue(ent.unlimited_swipes and ent.undo)
         self.assertFalse(ent.read_receipts or ent.global_access)
 
-        later = timezone.now() + timedelta(days=30)
-        self.event("RENEWAL", tx="orig-pro", when=later)
+        self.state(tx="orig-pro", days=60, latest="orig-pro-renewal")
         self.assertEqual(UserSubscription.objects.count(), 1)
         sub = UserSubscription.objects.get()
-        self.assertGreater(sub.end_date, later + timedelta(days=29))
+        self.assertGreater(sub.end_date, timezone.now() + timedelta(days=59))
 
     def test_prime_unlocks_everything(self):
         self.subscribe("prime")
@@ -121,73 +113,57 @@ class SubscriptionLifecycleTests(SubscriptionTestBase):
         self.assertEqual(ent.tier, "prime")
         self.assertTrue(ent.read_receipts and ent.global_access and ent.undo)
 
-    def test_google_product_id_with_base_plan_unlocks_the_plan(self):
-        self.event("INITIAL_PURCHASE", product="bondah_prime_3month:p3m", tx="GPA.1", store="PLAY_STORE")
+    def test_apple_upgrade_in_same_group_changes_the_plan(self):
+        self.state(product="bondah_pro_monthly", tx="orig-a")
+        self.state(product="bondah_prime_monthly", tx="orig-a", latest="orig-a-2")
+        self.assertEqual(UserSubscription.objects.count(), 1)
         self.assertEqual(entitlements_for(self.user).tier, "prime")
-        self.assertEqual(UserSubscription.objects.get().plan.google_product_id, "bondah_prime_3month")
 
     def test_google_upgrade_replaces_the_old_plan(self):
-        now = timezone.now()
-        self.event("INITIAL_PURCHASE", product="bondah_pro_monthly:p1m", tx="GPA.1", store="PLAY_STORE", when=now)
-        later = now + timedelta(seconds=1)
-        self.event("INITIAL_PURCHASE", product="bondah_prime_monthly:p1m", tx="GPA.2", store="PLAY_STORE", when=later)
-        self.event("EXPIRATION", product="bondah_pro_monthly:p1m", tx="GPA.1", store="PLAY_STORE", when=later)
+        self.state(product="bondah_pro_monthly", tx="token-1", store="google")
+        self.state(product="bondah_prime_monthly", tx="token-2", store="google", replaces="token-1")
         self.assertEqual(entitlements_for(self.user).tier, "prime")
-
-    def test_late_older_event_is_ignored(self):
-        now = timezone.now()
-        self.event("INITIAL_PURCHASE", tx="orig-x", when=now)
-        self.event("EXPIRATION", tx="orig-x", when=now - timedelta(minutes=5))
-        self.assertEqual(entitlements_for(self.user).tier, "pro")
+        self.assertEqual(UserSubscription.objects.get(original_transaction_id="token-1").status, "expired")
 
     def test_cancelling_auto_renew_keeps_access_until_period_end(self):
         self.subscribe("pro")
-        self.event("CANCELLATION", tx="orig-pro", when=timezone.now() + timedelta(seconds=1),
-                   cancel_reason="UNSUBSCRIBE")
-        cache.clear()
+        self.state(product="bondah_pro_monthly", tx="orig-pro", auto_renew=False)
         ent = entitlements_for(self.user)
         self.assertEqual(ent.tier, "pro")
         self.assertFalse(ent.auto_renew)
 
     def test_refund_and_expiration_end_access(self):
         self.subscribe("pro")
-        self.event("CANCELLATION", tx="orig-pro", when=timezone.now() + timedelta(seconds=1),
-                   cancel_reason="CUSTOMER_SUPPORT")
+        self.state(product="bondah_pro_monthly", tx="orig-pro", active=False, revoked=True)
         self.assertEqual(entitlements_for(self.user).tier, "free")
+        self.assertEqual(UserSubscription.objects.get().status, "cancelled")
 
         self.subscribe("prime")
-        self.event("EXPIRATION", product="bondah_prime_monthly", tx="orig-prime",
-                   when=timezone.now() + timedelta(seconds=2))
+        self.state(product="bondah_prime_monthly", tx="orig-prime", active=False, days=-1)
         self.assertEqual(entitlements_for(self.user).tier, "free")
 
     def test_billing_issue_keeps_access_through_grace(self):
         self.subscribe("pro")
-        grace_end = timezone.now() + timedelta(days=3)
-        self.event("BILLING_ISSUE", tx="orig-pro", when=timezone.now() + timedelta(seconds=1),
-                   grace_period_expiration_at_ms=ms(grace_end))
+        self.state(product="bondah_pro_monthly", tx="orig-pro", billing_issue=True, days=3)
         ent = entitlements_for(self.user)
         self.assertEqual(ent.tier, "pro")
         self.assertTrue(ent.billing_issue)
 
-    def test_transfer_moves_subscription_to_new_account(self):
+    def test_inactive_subscription_never_seen_is_not_recorded(self):
+        self.state(tx="old", active=False, days=-10)
+        self.assertFalse(UserSubscription.objects.exists())
+
+    def test_existing_subscription_keeps_its_owner(self):
         self.subscribe("pro")
-        other = make_user("new@example.com", "New")
-        body = {
-            "event": {
-                "id": uuid.uuid4().hex,
-                "type": "TRANSFER",
-                "environment": "PRODUCTION",
-                "store": "APP_STORE",
-                "transferred_from": [str(self.user.id)],
-                "transferred_to": [str(other.id)],
-                "event_timestamp_ms": ms(timezone.now()),
-            }
-        }
-        with self.captureOnCommitCallbacks(execute=True):
-            self.client.post(reverse("revenuecat-webhook"), body, format="json",
-                             HTTP_AUTHORIZATION=f"Bearer {SECRET}")
-        self.assertEqual(entitlements_for(other).tier, "pro")
-        self.assertEqual(entitlements_for(self.user).tier, "free")
+        other = make_user("other@example.com", "Other")
+        state = SubscriptionState(
+            store="apple", product_id="bondah_pro_monthly", original_transaction_id="orig-pro",
+            latest_transaction_id="x", environment="production", active=True,
+            expires_at=timezone.now() + timedelta(days=30), auto_renew=True, billing_issue=False,
+            revoked=False, account_token=purchases.account_token_for(other),
+        )
+        purchases.apply_subscription(state, other)
+        self.assertEqual(UserSubscription.objects.get().user, self.user)
 
     def test_current_endpoint(self):
         self.subscribe("prime")
@@ -278,14 +254,14 @@ class SwipeLimitAndUndoTests(SubscriptionTestBase):
 
     def test_undo_pending_like_refunds_but_not_after_decision(self):
         self.subscribe("pro")
-        wallet_service.credit(self.user, 3, kind="purchase", idempotency_key="seed")
+        wallet_service.credit(self.user, LIKE_COST * 2, kind="purchase", idempotency_key="seed")
         self.swipe(self.targets[0], kind="like")
-        self.assertEqual(Wallet.objects.get(user=self.user).locked_balance, 1)
+        self.assertEqual(Wallet.objects.get(user=self.user).locked_balance, LIKE_COST)
 
         undo = self.client.post(reverse("undo-swipe"), {"target_user_id": self.targets[0].id}, format="json")
-        self.assertEqual(undo.data["coins_refunded"], 1)
+        self.assertEqual(undo.data["coins_refunded"], LIKE_COST)
         wallet = Wallet.objects.get(user=self.user)
-        self.assertEqual((wallet.available_balance, wallet.locked_balance), (3, 0))
+        self.assertEqual((wallet.available_balance, wallet.locked_balance), (LIKE_COST * 2, 0))
 
         self.swipe(self.targets[1], kind="like")
         MatchRequest.objects.filter(requester=self.user, status="pending").update(status="accepted")

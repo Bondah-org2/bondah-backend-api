@@ -209,7 +209,6 @@ from .matching import (  # noqa: F401
     UserMatchedListView,
     UserSwipeDeckView,
 )
-from .webhooks import RevenueCatWebhookView  # noqa: F401
 from .admin_gifts import (  # noqa: F401
     AdminGiftCategoryListView,
     AdminGiftDetailView,
@@ -219,9 +218,9 @@ from .admin_finance import (  # noqa: F401
     AdminClearWalletFlagView,
     AdminFlaggedWalletListView,
     AdminPlatformSettingsView,
-    AdminRevenueCatEventDetailView,
-    AdminRevenueCatEventListView,
-    AdminRevenueCatEventReprocessView,
+    AdminStoreEventDetailView,
+    AdminStoreEventListView,
+    AdminStoreEventReprocessView,
     AdminSubscriptionListView,
 )
 from .recommendations import RecommendedProfilesView, SeekerPublicProfileView  # noqa: F401,E402

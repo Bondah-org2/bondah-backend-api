@@ -7,7 +7,7 @@ on the server.
 Suggestions: a bondmaker suggests a seeker from Explore to one or more of
 their own clients (seekers currently visible under them).
 
-- The client likes it: it becomes a normal like (match request). 1 coin moves
+- The client likes it: it becomes a normal like (match request). LIKE_COST coins move
   to the client's locked balance and the request goes to the suggested
   person's bondmaker (match_service.bondmaker_for, preferring the suggesting
   bondmaker when the person is visible under them too).
@@ -259,7 +259,7 @@ def _lock(suggestion_id: int, **filters) -> SuggestedMatch:
 
 
 def like_suggestion(*, client, suggestion_id: int) -> SuggestedMatch:
-    """Send a like for the suggested person, holding 1 coin.
+    """Send a like for the suggested person, holding LIKE_COST coins.
 
     Raises SuggestedMatch.DoesNotExist, InsufficientFunds or ValidationError.
     """
