@@ -208,6 +208,8 @@ REST_FRAMEWORK = {
         "report_write": "20/hour",
         "post_views": "60/min",
         "iap_verify": "60/min",
+        # Bond Story posts, comments and likes: far above human speed, stops scripts
+        "feed_write": "60/min",
     },
 }
 

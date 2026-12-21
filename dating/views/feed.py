@@ -31,6 +31,17 @@ class ReportContentSerializer(serializers.Serializer):
     description = serializers.CharField(required=False, allow_blank=True, max_length=2000, default="")
 
 
+class FeedWriteThrottleMixin:
+    """Writes (create, edit, like) share the feed_write limit; reports keep report_write."""
+
+    FEED_WRITE_ACTIONS = {"create", "update", "partial_update", "interact", "like"}
+
+    def get_throttles(self):
+        if getattr(self, "action", None) in self.FEED_WRITE_ACTIONS:
+            self.throttle_scope = "feed_write"
+        return super().get_throttles()
+
+
 @extend_schema(
     tags=["Post"],
     )
@@ -67,7 +78,7 @@ class ReportContentSerializer(serializers.Serializer):
     ),
 )
 
-class PostViewSet(viewsets.ModelViewSet):
+class PostViewSet(FeedWriteThrottleMixin, viewsets.ModelViewSet):
     """Bond Story posts. Rules: services/feed_service.py.
 
     - list: posts I may see, newest first. ?author=<id> ?search=<text>
@@ -185,7 +196,7 @@ class PostViewSet(viewsets.ModelViewSet):
     create=extend_schema(parameters=[OpenApiParameter(name="post_pk", location=OpenApiParameter.PATH, type=int)]),
 )
 @extend_schema(tags=["PostComment"])
-class PostCommentViewSet(viewsets.ModelViewSet):
+class PostCommentViewSet(FeedWriteThrottleMixin, viewsets.ModelViewSet):
     """Comments on a post I may see, paged. ?sort=top (most liked), new (newest
     first) or all (oldest first, the default).
 
