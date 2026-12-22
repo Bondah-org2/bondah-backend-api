@@ -90,7 +90,8 @@ class PostViewSet(FeedWriteThrottleMixin, viewsets.ModelViewSet):
     - seen: count posts as seen by me, several at once.
     """
 
-    permission_classes = [IsBondmakerOrReadOnly]
+    # Signed in to read too: what you see depends on who you follow
+    permission_classes = [permissions.IsAuthenticated, IsBondmakerOrReadOnly]
     lookup_field = "pk"
     throttle_scope = None  # reports set "report_write" per action
 

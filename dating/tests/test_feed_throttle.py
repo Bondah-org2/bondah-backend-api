@@ -39,3 +39,9 @@ class FeedWriteThrottleTests(APITestCase):
         self.assertNotIn(429, codes[:60])
         self.assertEqual(codes[60], 429)
         self.assertEqual(self.client.get(reverse("bondstory-posts-list")).status_code, 200)
+
+
+@override_settings(**TEST_OVERRIDES)
+class SignedOutFeedTests(APITestCase):
+    def test_signed_out_read_is_401_not_500(self):
+        self.assertEqual(self.client.get("/api/v1/bondstory/posts/").status_code, 401)
