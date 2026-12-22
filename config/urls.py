@@ -8,7 +8,7 @@ from django.utils.decorators import method_decorator
 from django.views import View
 from django.conf import settings
 from django.conf.urls.static import static
-from dating.views.links import open_bondmaker
+from dating.views.links import android_asset_links, apple_app_site_association, open_bondmaker
 from drf_spectacular.views import (
     SpectacularAPIView,
     SpectacularSwaggerView,
@@ -58,6 +58,9 @@ urlpatterns = [
     path("health/", HealthCheckView.as_view(), name="health-check"),
     # Shared bondmaker links (bondah.org/bondmaker/... redirects here)
     re_path(r"^bondmaker/@?(?P<username>[A-Za-z0-9_]{3,30})/?$", open_bondmaker, name="open-bondmaker"),
+    # App Links / Universal Links (bondah.org/.well-known/... is proxied here)
+    path(".well-known/assetlinks.json", android_asset_links, name="assetlinks"),
+    path(".well-known/apple-app-site-association", apple_app_site_association, name="apple-app-site-association"),
     # Admin
     path("admin/", admin.site.urls),
     # API v1

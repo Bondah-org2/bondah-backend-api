@@ -408,6 +408,25 @@ APPLE_IAP_ONLINE_CHECKS = config("APPLE_IAP_ONLINE_CHECKS", default=True, cast=b
 
 # Google Play: a service account with "View financial data" and "Manage
 # orders and subscriptions" on the app in Play Console.
+# App Links and Universal Links: bondah.org/bondmaker/<username> opens the app.
+# SHA-256 fingerprints of every key that signs the Android app (Play app
+# signing and the EAS upload key), comma separated.
+ANDROID_APP_PACKAGE = config("ANDROID_APP_PACKAGE", default="com.bondah.match")
+ANDROID_APP_SHA256 = [
+    f.strip().upper()
+    for f in config(
+        "ANDROID_APP_SHA256",
+        default=(
+            "3E:0A:DB:B8:0C:6F:B0:1C:A4:54:CF:DD:FA:7A:60:27:8B:F1:47:2F:CC:19:1C:B5:BD:DA:DE:F8:C8:5E:65:18,"
+            "4F:61:74:CF:AF:C3:92:9D:7D:15:72:81:4F:47:B1:33:6A:6B:B7:AF:2A:13:2D:01:CC:75:64:A3:83:E1:89:82"
+        ),
+    ).split(",")
+    if f.strip()
+]
+# Apple Developer Team ID. Until it is set, no iOS association file is served.
+APPLE_TEAM_ID = config("APPLE_TEAM_ID", default="")
+IOS_BUNDLE_ID = config("IOS_BUNDLE_ID", default="com.bondah.match")
+
 GOOGLE_PLAY_PACKAGE_NAME = config("GOOGLE_PLAY_PACKAGE_NAME", default="com.bondah.match")
 GOOGLE_PLAY_SERVICE_ACCOUNT_JSON = config("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON", default="")
 GOOGLE_PLAY_SERVICE_ACCOUNT_PATH = config("GOOGLE_PLAY_SERVICE_ACCOUNT_PATH", default="")
